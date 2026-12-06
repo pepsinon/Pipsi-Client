@@ -1,36 +1,32 @@
 package com.engineerclient.misc
 
-import com.engineerclient.misc.UpdateCheck.Level
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
-/** UpdateCheck's reading of update.json and how hard each older version is told. */
+/** UpdateCheck's reading of release versions and when a build counts as out of date. */
 class UpdateCheckTest {
-    private fun u(v: String, hard: String = "", now: String = "") = UpdateCheck.Update(v, "", hard, now)
-
     @Test fun versionsCompareAsNumbers() {
-        assertEquals(-1, UpdateCheck.compare("1.0.9", "1.0.13"))
-        assertEquals(1, UpdateCheck.compare("1.1", "1.0.13"))
+        assertTrue(UpdateCheck.compare("1.0.9", "1.0.13") < 0)
+        assertTrue(UpdateCheck.compare("1.1", "1.0.13") > 0)
         assertEquals(0, UpdateCheck.compare("1.0", "1.0.0"))
     }
 
-    @Test fun levels() {
-        assertEquals(Level.NONE, UpdateCheck.level("1.0.13", u("1.0.13")))
-        assertEquals(Level.NONE, UpdateCheck.level("1.0.14", u("1.0.13", hard = "1.0.13", now = "1.0.13")))
-        assertEquals(Level.SOFT, UpdateCheck.level("1.0.12", u("1.0.13")))
-        // hard and now hold for every version below them, whatever the newest release's own level.
-        assertEquals(Level.SOFT, UpdateCheck.level("1.0.13", u("1.0.15", hard = "1.0.13")))
-        assertEquals(Level.HARD, UpdateCheck.level("1.0.12", u("1.0.15", hard = "1.0.13")))
-        assertEquals(Level.NOW, UpdateCheck.level("1.0.11", u("1.0.15", hard = "1.0.13", now = "1.0.12")))
-        assertEquals(Level.HARD, UpdateCheck.level("1.0.12", u("1.0.15", hard = "1.0.13", now = "1.0.12")))
+    @Test fun sameDayNewBuildIsAnUpdate() {
+        assertTrue(UpdateCheck.isUpdate("2026.12.6+aaaaaaa", "2026.12.6+bbbbbbb"))
+        assertFalse(UpdateCheck.isUpdate("2026.12.6+aaaaaaa", "2026.12.6+aaaaaaa"))
+        // Latest is older than this build: never nag.
+        assertFalse(UpdateCheck.isUpdate("2026.12.7+aaaaaaa", "2026.12.6+bbbbbbb"))
     }
 
-    @Test fun parse() {
-        val p = UpdateCheck.parse("""{"version":"1.0.14","note":"§cneeds ADM 0.4.0","hard":"1.0.14","now":""}""")!!
-        assertEquals("1.0.14", p.version); assertEquals("needs ADM 0.4.0", p.note); assertEquals("1.0.14", p.hard); assertEquals("", p.now)
-        assertNull(UpdateCheck.parse("""{"version":"latest"}"""))
-        assertNull(UpdateCheck.parse("""{"version":"1.0.14","hard":"x"}"""))
-        assertNull(UpdateCheck.parse("not json"))
+    @Test fun tagsAndVersionJson() {
+        assertEquals("2026.12.6+abc1234", UpdateCheck.normalize("v2026.12.6+abc1234"))
+        assertEquals("1.2.3", UpdateCheck.parseVersionJson("""{"version":"1.2.3"}"""))
+        assertNull(UpdateCheck.parseVersionJson("not json"))
+        assertNull(UpdateCheck.parseVersionJson("""{"version":"  "}"""))
+        // A release without version.json falls back to its tag.
+        assertEquals("2026.12.6+abc1234", UpdateCheck.normalize("v2026.12.6+abc1234"))
     }
 }

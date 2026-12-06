@@ -277,6 +277,25 @@ object ConfigMigration {
             Files.writeString(pepsiTheme, "1")
         }
 
+        // Pepsi Client: the update checker is on by default and points at the Pepsi releases. A blank
+        // saved repo gets the default once; after that, blank means the player turned it off.
+        val updateRepo = coreDir.parent.resolve(NAME).resolve("update-repo-default-applied")
+        if (!Files.exists(updateRepo)) {
+            if (Files.exists(coreFile)) {
+                val core = JsonParser.parseString(Files.readString(coreFile)).asJsonArray
+                module(core, "Click GUI")?.let { gui ->
+                    val s = settings(gui)
+                    val saved = s["Update Repo"]?.takeIf { it.isJsonPrimitive }?.asString ?: ""
+                    if (saved.isBlank()) {
+                        s.addProperty("Update Repo", "Stonbeq/Pipsi-Client")
+                        write(coreFile, core)
+                    }
+                }
+            }
+            Files.createDirectories(updateRepo.parent)
+            Files.writeString(updateRepo, "1")
+        }
+
         if (!Files.exists(file)) return false
 
         val modules = JsonParser.parseString(Files.readString(file)).asJsonArray

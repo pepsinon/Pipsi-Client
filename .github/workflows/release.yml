@@ -1,7 +1,8 @@
 name: Release
 
-# Builds on every push to main: the jar lands in the latest GitHub release
-# (release-<mc>), just like Pepsi's own release flow.
+# Builds on every push to main. Each build publishes its own versioned release
+# (v<build version>), so the in-game update checker can tell exactly which build
+# is newest. `releases/latest` always points at the newest one.
 on:
   push:
     branches: [main]
@@ -36,11 +37,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete "release-$MC" --yes --cleanup-tag || true
-          # releases/download/release-<mc>/<NAME>-<mc>.jar
+          tag="v$EC_VERSION"
           jar="$(ls build/libs/*-nodev.jar | head -n 1)"
           name="PepsiClient-$MC.jar"
           cp "$jar" "$name"
-          url="https://github.com/$GITHUB_REPOSITORY/releases/download/release-$MC/$name"
+          # The in-game update checker reads this instead of guessing from the tag.
+          printf '{"version":"%s","minecraft":"%s","jar":"%s"}\n' "$EC_VERSION" "$MC" "$name" > version.json
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$name"
           notes="$(printf '**[Download %s for Minecraft %s](%s)**\n\nPut the jar in your `mods` folder. Needs Fabric, Fabric API and Fabric Language Kotlin.' "$name" "$MC" "$url")"
-          gh release create "release-$MC" "$name" --title "$name" --notes "$notes" --latest
+          # A re-run of the same commit replaces its own release; older builds stay downloadable.
+          gh release delete "$tag" --yes --cleanup-tag || true
+          gh release create "$tag" "$name" version.json --title "$name" --notes "$notes" --latest
