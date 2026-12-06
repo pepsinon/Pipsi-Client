@@ -311,7 +311,7 @@ object P3Sim : Module(
                 widgets.add(ads)
                 val realms = buttons.firstOrNull { key(it) == "menu.online" } ?: return@safely
                 widgets.remove(realms)
-                widgets.add(Button.builder(Component.literal("Join Hypixel")) { com.engineerclient.misc.RandomStuff.joinHypixel(screen) }
+                widgets.add(Button.builder(Component.literal("Join Hypixel")) { com.engineerclient.skyblock.AutoJoinSkyblock.joinHypixel(screen) }
                     .bounds(realms.x, realms.y, realms.width, realms.height).build())
             }
             // In the sim, Esc's ADS Menu takes Open to LAN's place (right under Save and Quit if that

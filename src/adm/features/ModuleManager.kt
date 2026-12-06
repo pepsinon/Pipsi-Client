@@ -68,13 +68,13 @@ object ModuleManager {
             PuzzleSolvers, BlessingDisplay, LeapMenu, SecretClicked, Mimic,
             DoorHighlight, TerracottaTimer, LividSolver, BloodCamp,
             SpiritBear, DungeonWaypoints, BetterPartyFinder, Croesus, MageBeam,
-            DungeonMap, ClassColors, Highlight,
+            DungeonMap, ClassColors, Highlight, ClassAbilities,
 
             // boss
             MelodyMessage,
 
             // render
-            ClickGUIModule, Camera, Etherwarp, PlayerSize,
+            ClickGUIModule, Camera, Etherwarp, PlayerSize, BossBarHider,
             Crosshair, HudScale, HudTheme,
 
             //skyblock

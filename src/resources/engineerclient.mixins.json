@@ -29,6 +29,7 @@
     "AdsServerLoginMixin",
     "AdsServerLoginAccessor",
     "ArcherDropSimMixin",
+    "BossBarHiderMixin",
     "BlurRadiusMixin",
     "ChatComponentMixin",
     "ChatTweaksMixin",
