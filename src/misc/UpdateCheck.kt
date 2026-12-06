@@ -1,5 +1,6 @@
 package com.engineerclient.misc
 
+import com.adm.clickgui.settings.impl.ActionSetting
 import com.adm.clickgui.settings.impl.StringSetting
 import com.adm.features.impl.render.ClickGUIModule
 import com.engineerclient.EngineerClient
@@ -42,8 +43,18 @@ object UpdateCheck {
         "GitHub owner/repo the Pepsi releases live in; empty turns the update checker off.",
         placeholder = "owner/repo",
     )
+    private val checkNow = ActionSetting(
+        "Check for updates",
+        "Checks GitHub now and prints the newest Pepsi release in chat.",
+    ) { sendLink() }
 
-    class Update(val version: String, val page: String, val jarUrl: String, val sha256: String)
+    class Update(
+        val version: String,
+        val page: String,
+        val jarUrl: String,
+        val sha256: String,
+        val notes: String = "",
+    )
 
     /** This build's version, as fabric.mod.json reports it (the workflow sets "2026.12.6+abc1234"). */
     private val mine by lazy {
@@ -61,6 +72,7 @@ object UpdateCheck {
 
     fun install() {
         ClickGUIModule.registerSetting(updateRepo)
+        ClickGUIModule.registerSetting(checkNow)
         ClientCommandRegistrationCallback.EVENT.register { dispatcher, _ ->
             for (name in EngineerClient.COMMANDS) dispatcher.register(
                 literal(name).then(
@@ -103,6 +115,7 @@ object UpdateCheck {
             val o = JsonParser.parseString(res.body()).asJsonObject
             val page = o.get("html_url")?.asString ?: return null
             val tag = o.get("tag_name")?.asString ?: return null
+            val notes = shortNotes(o.get("body")?.asString ?: "")
             var version = normalize(tag)
             var jarUrl = ""
             var sha = ""
@@ -123,7 +136,7 @@ object UpdateCheck {
             if (versionUrl.isNotEmpty()) {
                 readVersionJson(versionUrl)?.let { version = it }
             }
-            Update(version, page, jarUrl, sha).also { found = it }
+            Update(version, page, jarUrl, sha, notes).also { found = it }
         }.getOrNull()
     }
 
@@ -152,8 +165,9 @@ object UpdateCheck {
     }
 
     private fun link(u: Update): Component = Component.literal("§b§n[Open]").withStyle { s ->
+        val hover = if (u.notes.isEmpty()) u.page else "§7${u.notes}\n§8${u.page}"
         s.withClickEvent(ClickEvent.OpenUrl(URI.create(u.page)))
-            .withHoverEvent(HoverEvent.ShowText(Component.literal("§7${u.page}")))
+            .withHoverEvent(HoverEvent.ShowText(Component.literal(hover)))
     }
 
     /** /pepsi update: check right now and report the newest release. */
@@ -182,6 +196,7 @@ object UpdateCheck {
             else -> "§a(you have the newest, $mine)"
         }
         EngineerClient.msg(Component.literal("§7Pepsi ${u.version}: ").append(link(u)).append(Component.literal(" $state")))
+        if (u.notes.isNotEmpty()) EngineerClient.msg("§8${u.notes}")
     }
 
     @Volatile private var staged: Path? = null
@@ -257,6 +272,20 @@ object UpdateCheck {
     internal fun parseVersionJson(body: String): String? = runCatching {
         JsonParser.parseString(body).asJsonObject.get("version")?.asString?.trim()?.takeIf { it.isNotEmpty() }
     }.getOrNull()
+
+    /** One short, chat-sized line from a release's markdown notes. */
+    internal fun shortNotes(body: String, max: Int = 160): String {
+        if (body.isBlank()) return ""
+        val link = Regex("\\[([^\\]]+)]\\([^)]*\\)")
+        val cleaned = body.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .map { line -> link.replace(line) { it.groupValues[1] } }
+            .map { it.replace(Regex("[#*_`>]+"), "").trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("---") }
+            .joinToString(" · ")
+        return if (cleaned.length <= max) cleaned else cleaned.take(max - 1).trimEnd() + "…"
+    }
 
     /**
      * Compares two Pepsi versions numerically. Negative means [b] is newer.

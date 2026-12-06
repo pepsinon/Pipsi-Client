@@ -44,7 +44,8 @@ jobs:
           # The in-game update checker reads this instead of guessing from the tag.
           printf '{"version":"%s","minecraft":"%s","jar":"%s"}\n' "$EC_VERSION" "$MC" "$name" > version.json
           url="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$name"
-          notes="$(printf '**[Download %s for Minecraft %s](%s)**\n\nPut the jar in your `mods` folder. Needs Fabric, Fabric API and Fabric Language Kotlin.' "$name" "$MC" "$url")"
+          subject="$(git log -1 --pretty=%s)"
+          notes="$(printf '**What is new:** %s\n\n**[Download %s for Minecraft %s](%s)**\n\nPut the jar in your `mods` folder. Needs Fabric, Fabric API and Fabric Language Kotlin.' "$subject" "$name" "$MC" "$url")"
           # A re-run of the same commit replaces its own release; older builds stay downloadable.
           gh release delete "$tag" --yes --cleanup-tag || true
           gh release create "$tag" "$name" version.json --title "$name" --notes "$notes" --latest

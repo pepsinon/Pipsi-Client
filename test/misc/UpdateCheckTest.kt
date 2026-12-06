@@ -29,4 +29,11 @@ class UpdateCheckTest {
         // A release without version.json falls back to its tag.
         assertEquals("2026.12.6+abc1234", UpdateCheck.normalize("v2026.12.6+abc1234"))
     }
+
+    @Test fun releaseNotesBecomeOneChatLine() {
+        assertEquals(
+            "What is new: Fixes · Download jar",
+            UpdateCheck.shortNotes("**What is new:** Fixes\n\n[Download jar](https://example.com)"),
+        )
+    }
 }
