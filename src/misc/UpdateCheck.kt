@@ -7,6 +7,7 @@ import com.engineerclient.EngineerClient
 import com.google.gson.JsonParser
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents
 import net.fabricmc.loader.api.FabricLoader
 import net.fabricmc.loader.api.metadata.ModOrigin
 import net.minecraft.network.chat.ClickEvent
@@ -21,11 +22,13 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.time.Duration
+import java.time.Instant
 
 /**
  * The update checker. It reads the newest GitHub release ("Update Repo", owner/repo, under the
- * Click GUI's settings) every 15 minutes and on launch, and compares the released version with this
- * build's own version. A newer release goes up as an alert with its link.
+ * Click GUI's settings) on launch, shortly after joining a world, and every few minutes, and
+ * compares the released version with this build's own version. A newer release goes up as an alert
+ * with its link.
  *
  * The release workflow writes a small `version.json` asset into every release, so the checker does
  * not have to guess from the tag: `{"version":"2026.12.6+abc1234", ...}`. Releases that predate that
@@ -54,6 +57,7 @@ object UpdateCheck {
         val jarUrl: String,
         val sha256: String,
         val notes: String = "",
+        val published: Instant? = null,
     )
 
     /** This build's version, as fabric.mod.json reports it (the workflow sets "2026.12.6+abc1234"). */
@@ -70,6 +74,12 @@ object UpdateCheck {
     @Volatile private var found: Update? = null
     @Volatile private var alerted: String? = null
 
+    /** Quick re-checks near launch, so a release published while the game opens is caught at once. */
+    private val quickChecks = longArrayOf(30_000L, 90_000L, 180_000L)
+    private const val LOOP_MS = 5 * 60_000L
+    private val checkLock = Any()
+    @Volatile private var lastCheckAt = 0L
+
     fun install() {
         ClickGUIModule.registerSetting(updateRepo)
         ClickGUIModule.registerSetting(checkNow)
@@ -84,10 +94,33 @@ object UpdateCheck {
         EngineerClient.HELP += "§f /pepsi update§7 — checks for and links the newest Pepsi release"
         EngineerClient.HELP += "§f /pepsi update install§7 — downloads it and swaps it in when the game closes"
         Thread.ofVirtual().name("pepsi-update").start {
-            while (true) {
-                fetchLatest()?.let { u -> if (isUpdate(mine, u.version)) announce(u) }
-                Thread.sleep(15 * 60_000L)
+            checkOnce()
+            for (delay in quickChecks) {
+                Thread.sleep(delay)
+                checkOnce()
             }
+            while (true) {
+                Thread.sleep(LOOP_MS)
+                checkOnce()
+            }
+        }
+        ClientPlayConnectionEvents.JOIN.register { _, _, _ -> scheduleCheck(3_000L) }
+    }
+
+    /** Fetches and announces at most once per 20 seconds, so bursts of triggers do not hammer GitHub. */
+    private fun checkOnce() {
+        val now = System.currentTimeMillis()
+        synchronized(checkLock) {
+            if (now - lastCheckAt < 20_000L) return
+            lastCheckAt = now
+        }
+        fetchLatest()?.let { u -> if (isUpdate(mine, u.version)) announce(u) }
+    }
+
+    private fun scheduleCheck(delayMs: Long) {
+        Thread.ofVirtual().name("pepsi-update-join").start {
+            Thread.sleep(delayMs)
+            checkOnce()
         }
     }
 
@@ -116,6 +149,8 @@ object UpdateCheck {
             val page = o.get("html_url")?.asString ?: return null
             val tag = o.get("tag_name")?.asString ?: return null
             val notes = shortNotes(o.get("body")?.asString ?: "")
+            val published = o.get("published_at")?.asString
+                ?.let { runCatching { Instant.parse(it) }.getOrNull() }
             var version = normalize(tag)
             var jarUrl = ""
             var sha = ""
@@ -136,7 +171,7 @@ object UpdateCheck {
             if (versionUrl.isNotEmpty()) {
                 readVersionJson(versionUrl)?.let { version = it }
             }
-            Update(version, page, jarUrl, sha, notes).also { found = it }
+            Update(version, page, jarUrl, sha, notes, published).also { found = it }
         }.getOrNull()
     }
 
@@ -159,13 +194,21 @@ object UpdateCheck {
     }
 
     private fun tell(u: Update) {
-        EngineerClient.msg(
-            Component.literal("§e Pepsi ${u.version} is out §7(you have $mine) ").append(link(u)),
-        )
+        val whenText = ago(u.published)
+        val line = buildString {
+            append("§eNew Pepsi update")
+            if (whenText.isNotEmpty()) append(" §7(released $whenText)")
+            append(" ")
+        }
+        EngineerClient.msg(Component.literal(line).append(link(u)))
     }
 
     private fun link(u: Update): Component = Component.literal("§b§n[Open]").withStyle { s ->
-        val hover = if (u.notes.isEmpty()) u.page else "§7${u.notes}\n§8${u.page}"
+        val hover = buildString {
+            append("§7Version §f").append(u.version)
+            if (u.notes.isNotEmpty()) append("\n§7").append(u.notes)
+            append("\n§8").append(u.page)
+        }
         s.withClickEvent(ClickEvent.OpenUrl(URI.create(u.page)))
             .withHoverEvent(HoverEvent.ShowText(Component.literal(hover)))
     }
@@ -190,12 +233,17 @@ object UpdateCheck {
     }
 
     private fun report(u: Update) {
+        val whenText = ago(u.published)
         val state = when {
             mine.isEmpty() -> "§7(this build has no version)"
-            isUpdate(mine, u.version) -> "§e(${u.version} is out, you have $mine)"
-            else -> "§a(you have the newest, $mine)"
+            isUpdate(mine, u.version) -> "§e(a newer build is available)"
+            else -> "§a(you have the newest)"
         }
-        EngineerClient.msg(Component.literal("§7Pepsi ${u.version}: ").append(link(u)).append(Component.literal(" $state")))
+        val time = if (whenText.isEmpty()) "" else " §7($whenText)"
+        EngineerClient.msg(
+            Component.literal("§7Latest Pepsi release$time ").append(link(u))
+                .append(Component.literal(" $state")),
+        )
         if (u.notes.isNotEmpty()) EngineerClient.msg("§8${u.notes}")
     }
 
@@ -272,6 +320,21 @@ object UpdateCheck {
     internal fun parseVersionJson(body: String): String? = runCatching {
         JsonParser.parseString(body).asJsonObject.get("version")?.asString?.trim()?.takeIf { it.isNotEmpty() }
     }.getOrNull()
+
+    /** "5 minutes ago" / "2 hours ago" / "3 days ago"; empty when the release has no timestamp. */
+    internal fun ago(published: Instant?, now: Instant = Instant.now()): String {
+        if (published == null) return ""
+        val s = Duration.between(published, now).seconds.coerceAtLeast(0)
+        fun n(v: Long, unit: String) = "$v $unit" + if (v == 1L) "" else "s"
+        return when {
+            s < 60 -> "just now"
+            s < 3_600 -> n(s / 60, "minute") + " ago"
+            s < 86_400 -> n(s / 3_600, "hour") + " ago"
+            s < 2_592_000 -> n(s / 86_400, "day") + " ago"
+            s < 31_536_000 -> n(s / 2_592_000, "month") + " ago"
+            else -> n(s / 31_536_000, "year") + " ago"
+        }
+    }
 
     /** One short, chat-sized line from a release's markdown notes. */
     internal fun shortNotes(body: String, max: Int = 160): String {

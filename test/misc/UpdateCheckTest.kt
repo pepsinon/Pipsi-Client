@@ -1,5 +1,6 @@
 package com.engineerclient.misc
 
+import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -35,5 +36,15 @@ class UpdateCheckTest {
             "What is new: Fixes · Download jar",
             UpdateCheck.shortNotes("**What is new:** Fixes\n\n[Download jar](https://example.com)"),
         )
+    }
+
+    @Test fun releaseAgeReadsLikeChat() {
+        val now = Instant.parse("2026-12-06T16:00:00Z")
+        assertEquals("just now", UpdateCheck.ago(Instant.parse("2026-12-06T15:59:40Z"), now))
+        assertEquals("1 minute ago", UpdateCheck.ago(Instant.parse("2026-12-06T15:59:00Z"), now))
+        assertEquals("5 minutes ago", UpdateCheck.ago(Instant.parse("2026-12-06T15:55:00Z"), now))
+        assertEquals("2 hours ago", UpdateCheck.ago(Instant.parse("2026-12-06T14:00:00Z"), now))
+        assertEquals("3 days ago", UpdateCheck.ago(Instant.parse("2026-12-03T16:00:00Z"), now))
+        assertEquals("", UpdateCheck.ago(null, now))
     }
 }

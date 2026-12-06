@@ -4,8 +4,9 @@ Pipsi client is a mod built from https://github.com/SoftwareEngineerAndrew/engin
 A private, Pepsi-themed client for Hypixel SkyBlock dungeons, built on Pepsi's engine
 (see `FORK-NOTICE.md` for what that means and what may and may not be done with the code).
 
-Builds live on this repo's `release-<minecraft-version>` releases: the jar is built here by the
-release workflow on every push to `main`.
+Every push to `main` builds a new versioned release here, and the newest jar is always at
+https://github.com/Stonbeq/Pipsi-Client/releases/latest. The in-game update checker points at the
+same releases, so a new build shows up in chat.
 
 ## Building it yourself
 
