@@ -14,12 +14,12 @@ plugins {
 
 apply(plugin = "net.fabricmc.fabric-loom")
 
-group = "com.pipsi"
+group = "com.engineerclient"
 // The release workflow sets EC_VERSION (2026.10.8+abc1234); local builds (ec-build) use GITHUB_REF_NAME.
 version = providers.environmentVariable("EC_VERSION").orElse(providers.environmentVariable("GITHUB_REF_NAME").map { it.removePrefix("v") }).getOrElse("dev")
 
 base {
-    archivesName.set("pipsiclient")
+    archivesName.set("pepsiclient")
 }
 
 // Code in src/ (package folders without the com/engineerclient root), resources in src/resources/.

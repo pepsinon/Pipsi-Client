@@ -28,7 +28,7 @@ import org.slf4j.LoggerFactory
 
 object EngineerClient : ClientModInitializer {
 
-    val logger: Logger = LoggerFactory.getLogger("pepsi"
+    val logger: Logger = LoggerFactory.getLogger("pepsi")
     val mc: Minecraft get() = Minecraft.getInstance()
 
     private var tickCounter = 0
@@ -269,7 +269,7 @@ object EngineerClient : ClientModInitializer {
     fun msg(text: Component) = chat(Component.literal(PREFIX).append(text))
 
     /** The command's names: /pepsi and its aliases. Other parts of the mod add their subcommands under these. */
-    val COMMANDS = listOf("pepsi", "PEPSI", "engineerclientclient", "adm", "ADM", "eclient", "ea", "eec", "em")
+    val COMMANDS = listOf("pepsi", "PEPSI", "pepsiclient", "adm", "ADM", "eclient", "ea", "eec", "em")
 
     /** /pepsi help: what the rest of it does. Other parts of the mod add their own lines. */
     val HELP = mutableListOf(
