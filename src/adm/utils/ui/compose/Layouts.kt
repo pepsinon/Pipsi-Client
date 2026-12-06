@@ -50,13 +50,33 @@ fun TextInput(
     filter: (String) -> String = { it },
     focusRequester: FocusRequester? = null,
     onFocusChanged: (Boolean) -> Unit = {},
+    sanitize: (String) -> String = { it },
 ): UiNode {
     val onChange = rememberUpdatedState(onValueChange)
     val onFocus = rememberUpdatedState(onFocusChanged)
     val inserted = rememberUpdatedState(filter)
+    val fixed = rememberUpdatedState(sanitize)
     val box = remember {
         object : EditBox(mc.font, 0, 0, 200, TEXT_HEIGHT, Component.empty()) {
-            override fun insertText(text: String) = super.insertText(inserted.value(text))
+            override fun insertText(text: String) {
+                super.insertText(inserted.value(text))
+                repair()
+            }
+
+            override fun deleteCharsToPos(position: Int) {
+                super.deleteCharsToPos(position)
+                repair()
+            }
+
+            // Put back anything the sanitizer requires (for example the colour code on the score alerts).
+            private fun repair() {
+                val before = value
+                val after = fixed.value(before)
+                if (after == before) return
+                val cursor = cursorPosition + (after.length - before.length)
+                setValue(after)
+                setCursorPosition(cursor.coerceIn(0, after.length))
+            }
         }.apply {
             isBordered = false
             setTextShadow(false)

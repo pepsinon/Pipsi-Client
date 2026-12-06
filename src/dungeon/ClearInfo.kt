@@ -33,10 +33,10 @@ object ClearInfo : Module(
     }.withStateHash { if (mapInfo) LcmMapInfo.hash() else 0L }.withDependency { mapDrop && mapInfo }
     val disableInBoss by BooleanSetting("Disable in boss", true, desc = "No HUD in the boss.").withDependency { mapDrop && mapInfo }
     val scoreAlert by BooleanSetting("300 Score Alert", true, desc = "A title and the run time in chat at 300.").withDependency { mapDrop && mapInfo }
-    val scoreAlertText by StringSetting("300 Alert Text", "&c300 Score!", desc = "The 300 title; & for colours.", placeholder = "&c300 Score!").withDependency { mapDrop && mapInfo && scoreAlert }
+    val scoreAlertText by StringSetting("300 Alert Text", "&c300 Score!", desc = "The 300 title; & for colours.", placeholder = "&c300 Score!", keepColour = true).withDependency { mapDrop && mapInfo && scoreAlert }
     val party300 by BooleanSetting("300 Party Announce", false, desc = "Also says it in party chat.").withDependency { mapDrop && mapInfo && scoreAlert }
     val sAlert by BooleanSetting("270 Score Alert", true, desc = "A title and the run time in chat at S (270).").withDependency { mapDrop && mapInfo }
-    val sAlertText by StringSetting("270 Alert Text", "&eS Score!", desc = "The 270 title; & for colours.", placeholder = "&eS Score!").withDependency { mapDrop && mapInfo && sAlert }
+    val sAlertText by StringSetting("270 Alert Text", "&eS Score!", desc = "The 270 title; & for colours.", placeholder = "&eS Score!", keepColour = true).withDependency { mapDrop && mapInfo && sAlert }
     val party270 by BooleanSetting("270 Party Announce", false, desc = "Also says it in party chat.").withDependency { mapDrop && mapInfo && sAlert }
     val highlightPortal by BooleanSetting("Highlight Portal", true, desc = "Highlights the blood portal, colored by score.").withDependency { mapDrop && mapInfo }
     val portalUnderS by ColorSetting("Portal Under S", Colors.MINECRAFT_RED.withAlpha(0.5f), true, desc = "Portal color under 270. Alpha 0 hides it.").withDependency { mapDrop && mapInfo && highlightPortal }

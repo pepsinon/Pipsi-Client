@@ -211,10 +211,11 @@ fun TextBox(
     centered: Boolean = false,
     radius: Float = GuiTheme.RADIUS,
     filter: (String) -> String = { it },
-    focusRequester: FocusRequester? = null
+    focusRequester: FocusRequester? = null,
+    sanitize: (String) -> String = { it }
 ): UiNode {
     var typing by remember { mutableStateOf(false) }
-    val field = TextInput(value, onValueChange, maxLength, centered, filter, focusRequester, onFocusChanged = { typing = it })
+    val field = TextInput(value, onValueChange, maxLength, centered, filter, focusRequester, onFocusChanged = { typing = it }, sanitize = sanitize)
     return field.outlined(radius).drawBehind { graphics ->
         if (placeholder.isEmpty() || value.isNotEmpty() || typing) return@drawBehind
         val textX = if (centered) x + width / 2 - mc.font.width(placeholder) / 2 else x + 4
