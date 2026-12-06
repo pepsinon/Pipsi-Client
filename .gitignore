@@ -1,0 +1,19 @@
+# Build and caches
+build/
+.gradle/
+.kotlin/
+run/
+tools/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# OS
+Thumbs.db
+Desktop.ini
+
+# Local only
+backups/
+*.log
