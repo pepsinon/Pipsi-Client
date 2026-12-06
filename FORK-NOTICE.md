@@ -11,6 +11,8 @@ Original copyright and license notices are kept in the source tree, including
 ## What was changed
 
 - The mod display name is now **Pepsi Client**.
+- Features I wanted.
+- This project was made because I wanted to try to make a mod and engineerclient is way better than this.
 - The Click GUI uses a Pepsi palette (blue, red, white on a dark navy) and
   square corners instead of rounded ones.
 - The default Click GUI accent colour is Pepsi blue.
