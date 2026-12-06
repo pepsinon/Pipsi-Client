@@ -287,13 +287,32 @@ object ConfigMigration {
                     val s = settings(gui)
                     val saved = s["Update Repo"]?.takeIf { it.isJsonPrimitive }?.asString ?: ""
                     if (saved.isBlank()) {
-                        s.addProperty("Update Repo", "Stonbeq/Pipsi-Client")
+                        s.addProperty("Update Repo", "pepsinon/Pipsi-Client")
                         write(coreFile, core)
                     }
                 }
             }
             Files.createDirectories(updateRepo.parent)
             Files.writeString(updateRepo, "1")
+        }
+
+        // The GitHub account was renamed (Stonbeq -> pepsinon): follow the old default so an installed
+        // build keeps checking the right repo even after the old-name redirect goes away.
+        val repoRenamed = coreDir.parent.resolve(NAME).resolve("update-repo-renamed-applied")
+        if (!Files.exists(repoRenamed)) {
+            if (Files.exists(coreFile)) {
+                val core = JsonParser.parseString(Files.readString(coreFile)).asJsonArray
+                module(core, "Click GUI")?.let { gui ->
+                    val s = settings(gui)
+                    val saved = s["Update Repo"]?.takeIf { it.isJsonPrimitive }?.asString ?: ""
+                    if (saved == "Stonbeq/Pipsi-Client") {
+                        s.addProperty("Update Repo", "pepsinon/Pipsi-Client")
+                        write(coreFile, core)
+                    }
+                }
+            }
+            Files.createDirectories(repoRenamed.parent)
+            Files.writeString(repoRenamed, "1")
         }
 
         if (!Files.exists(file)) return false

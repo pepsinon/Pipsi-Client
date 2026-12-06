@@ -3,10 +3,12 @@ package com.engineerclient.misc
 import com.adm.clickgui.settings.impl.ActionSetting
 import com.adm.clickgui.settings.impl.StringSetting
 import com.adm.features.impl.render.ClickGUIModule
+import com.adm.utils.skyblock.LocationUtils
 import com.engineerclient.EngineerClient
 import com.google.gson.JsonParser
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents
 import net.fabricmc.loader.api.FabricLoader
 import net.fabricmc.loader.api.metadata.ModOrigin
@@ -26,9 +28,9 @@ import java.time.Instant
 
 /**
  * The update checker. It reads the newest GitHub release ("Update Repo", owner/repo, under the
- * Click GUI's settings) on launch, shortly after joining a world, and every few minutes, and
- * compares the released version with this build's own version. A newer release goes up as an alert
- * with its link.
+ * Click GUI's settings) on launch, as soon as you join Skyblock, and every 15 minutes after that,
+ * and compares the released version with this build's own version. A newer release goes up as an
+ * alert with its link.
  *
  * The release workflow writes a small `version.json` asset into every release, so the checker does
  * not have to guess from the tag: `{"version":"2026.12.6+abc1234", ...}`. Releases that predate that
@@ -39,7 +41,7 @@ import java.time.Instant
  * provides one. An empty repo turns the checker off.
  */
 object UpdateCheck {
-    const val DEFAULT_REPO = "Stonbeq/Pipsi-Client"
+    const val DEFAULT_REPO = "pepsinon/Pipsi-Client"
 
     private val updateRepo = StringSetting(
         "Update Repo", DEFAULT_REPO, 96,
@@ -76,9 +78,12 @@ object UpdateCheck {
 
     /** Quick re-checks near launch, so a release published while the game opens is caught at once. */
     private val quickChecks = longArrayOf(30_000L, 90_000L, 180_000L)
-    private const val LOOP_MS = 5 * 60_000L
+    private const val LOOP_MS = 15 * 60_000L
     private val checkLock = Any()
     @Volatile private var lastCheckAt = 0L
+
+    /** The first check of this connection has been queued: one on every Skyblock join. */
+    @Volatile private var skyblockChecked = false
 
     fun install() {
         ClickGUIModule.registerSetting(updateRepo)
@@ -104,7 +109,15 @@ object UpdateCheck {
                 checkOnce()
             }
         }
-        ClientPlayConnectionEvents.JOIN.register { _, _, _ -> scheduleCheck(3_000L) }
+        ClientPlayConnectionEvents.JOIN.register { _, _, _ -> skyblockChecked = false }
+        ClientPlayConnectionEvents.DISCONNECT.register { _, _ -> skyblockChecked = false }
+        // The scoreboard and the Mod API fill in the island after the world loads, so watch for
+        // Skyblock instead of checking at JOIN: one check per visit, as soon as it is known.
+        ClientTickEvents.END_CLIENT_TICK.register {
+            if (skyblockChecked || !LocationUtils.isInSkyblock) return@register
+            skyblockChecked = true
+            scheduleCheck(1_000L)
+        }
     }
 
     /** Fetches and announces at most once per 20 seconds, so bursts of triggers do not hammer GitHub. */

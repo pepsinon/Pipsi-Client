@@ -1,12 +1,17 @@
 name: Release
 
-# Builds on every push to main. Each build publishes its own versioned release
-# (v<build version>), so the in-game update checker can tell exactly which build
-# is newest. `releases/latest` always points at the newest one.
+# Every push to main builds the client and keeps the jar as a workflow artifact.
+# A release is published by hand: Actions -> Release -> Run workflow (notes optional).
 on:
   push:
     branches: [main]
     paths-ignore: ["**.md", "docs/**"]
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: "What is new (left empty, the commit subject is used)"
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -16,7 +21,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  release:
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -33,18 +38,31 @@ jobs:
           MC=$(grep -oP 'com\.mojang:minecraft:\K[^"]+' build.gradle.kts)
           echo "MC=$MC" >> "$GITHUB_ENV"
       - run: gradle build -x test --console=plain -Dorg.gradle.jvmargs=-Xmx6G -Pkotlin.daemon.jvmargs=-Xmx6G
-      - name: Publish
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Package
         run: |
-          tag="v$EC_VERSION"
           jar="$(ls build/libs/*-nodev.jar | head -n 1)"
           name="PepsiClient-$MC.jar"
           cp "$jar" "$name"
           # The in-game update checker reads this instead of guessing from the tag.
           printf '{"version":"%s","minecraft":"%s","jar":"%s"}\n' "$EC_VERSION" "$MC" "$name" > version.json
+      - name: Keep the build
+        uses: actions/upload-artifact@v4
+        with:
+          name: PepsiClient-${{ github.sha }}
+          path: |
+            PepsiClient-*.jar
+            version.json
+          retention-days: 30
+      - name: Publish
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          tag="v$EC_VERSION"
+          name="PepsiClient-$MC.jar"
           url="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$name"
-          subject="$(git log -1 --pretty=%s)"
+          if [ -n "$NOTES" ]; then subject="$NOTES"; else subject="$(git log -1 --pretty=%s)"; fi
           notes="$(printf '**What is new:** %s\n\n**[Download %s for Minecraft %s](%s)**\n\nPut the jar in your `mods` folder. Needs Fabric, Fabric API and Fabric Language Kotlin.' "$subject" "$name" "$MC" "$url")"
           # A re-run of the same commit replaces its own release; older builds stay downloadable.
           gh release delete "$tag" --yes --cleanup-tag || true
