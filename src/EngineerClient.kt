@@ -88,6 +88,7 @@ object EngineerClient : ClientModInitializer {
             com.engineerclient.performance.AeternaModule,
             com.engineerclient.misc.ColorPalette,
             com.engineerclient.misc.RandomStuff, com.engineerclient.misc.CommandAliases,
+            com.engineerclient.misc.AutoUpdate,
             com.engineerclient.dungeon.ClearInfo,
             com.engineerclient.culling.ParticleCulling,
             com.engineerclient.dungeon.Dungeonbreaker,
@@ -168,7 +169,6 @@ object EngineerClient : ClientModInitializer {
             com.engineerclient.performance.AeternaModule.syncToEngine()
         }
         runCatching { com.engineerclient.misc.LaunchStats.install() }
-        runCatching { com.engineerclient.misc.UpdateCheck.install() }
         safely("leap order") { com.engineerclient.misc.LeapOrder.install() }
         safely("runs logger") { com.engineerclient.skyblock.RunsLogger.install() }
 

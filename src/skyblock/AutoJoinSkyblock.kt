@@ -63,14 +63,15 @@ object AutoJoinSkyblock : Module(
             sendCommand("play skyblock")
         }
 
-        // Main menu button: Join Hypixel under Multiplayer.
+        // Main menu button: Join Hypixel takes the Realms button's spot.
         ScreenEvents.AFTER_INIT.register { _, screen, _, _ ->
             if (screen !is TitleScreen) return@register
             val widgets = Screens.getWidgets(screen)
             fun key(b: Button) = (b.message.contents as? TranslatableContents)?.key
-            val multiplayer = widgets.filterIsInstance<Button>().firstOrNull { key(it) == "menu.multiplayer" } ?: return@register
+            val realms = widgets.filterIsInstance<Button>().firstOrNull { key(it) == "menu.online" } ?: return@register
+            widgets.remove(realms)
             widgets.add(Button.builder(Component.literal("Join Hypixel")) { joinHypixel(screen) }
-                .bounds(multiplayer.x, multiplayer.y + multiplayer.height + 4, multiplayer.width, multiplayer.height)
+                .bounds(realms.x, realms.y, realms.width, realms.height)
                 .build())
         }
     }
