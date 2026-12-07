@@ -255,7 +255,7 @@ object AutoUpdate : Module(
             staged != null -> return EngineerClient.msg("§a${u.version} is ready and goes in when the game closes.")
         }
         val jar = current
-        val tmp = jar.resolveSibling(jar.fileName + ".tmp")
+        val tmp = jar.resolveSibling("${jar.fileName}.tmp")
         // Remove any stale tmp from a previous failed attempt.
         runCatching { Files.deleteIfExists(tmp) }
         EngineerClient.msg("§7Downloading Pepsi ${u.version}...")
@@ -271,7 +271,8 @@ object AutoUpdate : Module(
                     val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
                     if (hash != u.sha256) throw RuntimeException("checksum does not match")
                 }
-                Files.createDirectories(jar.parent)
+                val dir = jar.parent ?: throw RuntimeException("jar has no parent directory")
+                Files.createDirectories(dir)
                 Files.write(tmp, bytes)
                 tmp
             }
