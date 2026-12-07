@@ -202,7 +202,7 @@ object AutoUpdate : Module(
             if (u.notes.isNotEmpty()) append("\n§7").append(u.notes)
             append("\n§8").append(u.page)
         }
-        s.withClickEvent(ClickEvent(ClickEvent.Action.RUN_COMMAND, "/pepsi autoupdate download"))
+        s.withClickEvent(ClickEvent.RunCommand("/pepsi autoupdate download"))
             .withHoverEvent(HoverEvent.ShowText(Component.literal(hover)))
     }
 
