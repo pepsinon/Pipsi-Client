@@ -183,7 +183,7 @@ object AutoUpdate : Module(
         if (alerted == u.version) return
         alerted = u.version
         markSeen(u.version)
-        EngineerClient.mc.execute { EngineerClient.safely("update alert") { tell(u) } }
+        EngineerClient.mc.schedule { EngineerClient.safely("update alert") { tell(u) } }
     }
 
     private fun tell(u: Update) {
@@ -202,7 +202,7 @@ object AutoUpdate : Module(
             if (u.notes.isNotEmpty()) append("\n§7").append(u.notes)
             append("\n§8").append(u.page)
         }
-        s.withClickEvent(ClickEvent.RunCommand("/pepsi autoupdate download"))
+        s.withClickEvent(ClickEvent(ClickEvent.Action.RUN_COMMAND, "/pepsi autoupdate download"))
             .withHoverEvent(HoverEvent.ShowText(Component.literal(hover)))
     }
 
@@ -215,7 +215,7 @@ object AutoUpdate : Module(
         EngineerClient.msg("§7Checking $repoName for a new Pepsi release...")
         Thread.ofVirtual().name("pepsi-autoupdate-check").start {
             val u = fetchLatest()
-            EngineerClient.mc.execute {
+            EngineerClient.mc.schedule {
                 if (u == null) {
                     EngineerClient.msg("§7No release found yet; check \"Update Repo\" or try again in a moment.")
                 } else {

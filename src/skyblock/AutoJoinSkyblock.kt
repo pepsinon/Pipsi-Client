@@ -80,6 +80,6 @@ object AutoJoinSkyblock : Module(
     fun joinHypixel(screen: TitleScreen) {
         val list = ServerList(mc).apply { load() }
         val data = list.get("mc.hypixel.net") ?: ServerData("mc.hypixel.net", "mc.hypixel.net", ServerData.Type.OTHER)
-        ConnectScreen.startConnecting(screen, mc, ServerAddress("mc.hypixel.net", 25565), data, true, null)
+        ConnectScreen.startConnecting(screen, mc, ServerAddress.parseString("mc.hypixel.net:25565"), data, true, null)
     }
 }
