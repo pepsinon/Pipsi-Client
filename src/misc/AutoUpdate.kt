@@ -254,7 +254,7 @@ object AutoUpdate : Module(
             u.jarUrl.isEmpty() -> return EngineerClient.msg("§cThe release has no jar asset; download it by hand from the release page.")
             staged != null -> return EngineerClient.msg("§a${u.version} is ready and goes in when the game closes.")
         }
-        val jar = current
+        val jar = current ?: return EngineerClient.msg("§7Could not find the running jar.")
         val tmp = jar.resolveSibling("${jar.fileName}.tmp")
         // Remove any stale tmp from a previous failed attempt.
         runCatching { Files.deleteIfExists(tmp) }
