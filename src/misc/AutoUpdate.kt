@@ -189,7 +189,7 @@ object AutoUpdate : Module(
     private fun tell(u: Update) {
         val whenText = ago(u.published)
         val line = buildString {
-            append("§eNew Pepsi update §f$u.version§e available")
+            append("§eNew Pepsi update §f${u.version}§e available")
             if (whenText.isNotEmpty()) append(" §7(released $whenText)")
         }
         EngineerClient.msg(Component.literal(line).append(downloadLink(u)))
