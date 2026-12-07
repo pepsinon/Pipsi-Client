@@ -4,7 +4,6 @@ import com.adm.clickgui.settings.impl.ActionSetting
 import com.adm.clickgui.settings.impl.StringSetting
 import com.adm.features.Category
 import com.adm.features.Module
-import com.adm.utils.sendCommand
 import com.engineerclient.EngineerClient
 import com.google.gson.JsonParser
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback
@@ -29,7 +28,7 @@ import java.time.Instant
  * Auto Update: one Click GUI module that checks pepsinon/Pipsi-Client's GitHub releases, tells you
  * when a newer build is out with a clickable [Download], downloads the jar to the mods folder as
  * `.tmp`, and swaps it in for the running jar when the game closes. On any failure the old jar is
- * left untouched.
+ * left untouched and the failure is reported in chat.
  */
 object AutoUpdate : Module(
     name = "Auto Update",
@@ -81,7 +80,6 @@ object AutoUpdate : Module(
     /** The staged download waiting to be swapped in on exit: mods/<mod>.jar.tmp. */
     @Volatile private var staged: Path? = null
 
-    /** Commands are registered once here (object init), not on every toggle. */
     init {
         EngineerClient.HELP += "§f /pepsi autoupdate§7 — checks for and links the newest Pepsi release"
         EngineerClient.HELP += "§f /pepsi autoupdate download§7 — downloads it and swaps it in when the game closes"
@@ -258,6 +256,8 @@ object AutoUpdate : Module(
         }
         val jar = current
         val tmp = jar.resolveSibling(jar.fileName + ".tmp")
+        // Remove any stale tmp from a previous failed attempt.
+        runCatching { Files.deleteIfExists(tmp) }
         EngineerClient.msg("§7Downloading Pepsi ${u.version}...")
         Thread.ofVirtual().name("pepsi-autoupdate-download").start {
             val result = runCatching {
@@ -265,11 +265,11 @@ object AutoUpdate : Module(
                     HttpRequest.newBuilder(URI.create(u.jarUrl)).timeout(Duration.ofMinutes(2)).GET().build(),
                     HttpResponse.BodyHandlers.ofByteArray(),
                 )
-                check(res.statusCode() == 200) { "HTTP ${res.statusCode()}" }
+                if (res.statusCode() != 200) throw RuntimeException("HTTP ${res.statusCode()}")
                 val bytes = res.body()
                 if (u.sha256.isNotEmpty()) {
                     val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-                    check(hash == u.sha256) { "checksum does not match" }
+                    if (hash != u.sha256) throw RuntimeException("checksum does not match")
                 }
                 Files.createDirectories(jar.parent)
                 Files.write(tmp, bytes)
@@ -282,24 +282,34 @@ object AutoUpdate : Module(
                     }
                     staged = file
                     EngineerClient.msg("§aPepsi ${u.version} downloaded; restart to apply.")
-                }.onFailure { EngineerClient.msg("§cUpdate failed: ${it.message}") }
+                }.onFailure { ex ->
+                    // Clean up the partial tmp so a failed attempt doesn't leave junk.
+                    runCatching { Files.deleteIfExists(tmp) }
+                    EngineerClient.msg("§cUpdate failed: ${ex.message ?: ex}")
+                }
             }
         }
     }
 
-    /** On exit: wait for Minecraft to close, delete the old jar, rename `.tmp` to `.jar`. Keeps the old
-     * jar on any failure. */
+    /** On exit: replace the running jar with the downloaded `.tmp`. Keeps the old jar on any failure. */
     private fun swap(current: Path, tmp: Path) {
         try {
             Files.move(tmp, current, StandardCopyOption.REPLACE_EXISTING)
-        } catch (_: Exception) {
+        } catch (ex: Exception) {
             // Windows keeps the running jar locked until the game has exited: a helper process waits
             // for that and moves it. Any failure leaves the old jar in place.
-            if (!System.getProperty("os.name").startsWith("Windows")) return
+            if (!System.getProperty("os.name").startsWith("Windows")) {
+                EngineerClient.logger.warn("[autoupdate] swap failed (non-windows): {}", ex.message)
+                return
+            }
             val pid = ProcessHandle.current().pid()
             fun q(p: Path) = "'" + p.toString().replace("'", "''") + "'"
             val script = "Wait-Process -Id $pid -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500; Move-Item -Force -LiteralPath ${q(tmp)} -Destination ${q(current)}"
-            runCatching { ProcessBuilder("powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", script).start() }
+            runCatching {
+                ProcessBuilder("powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", script).start()
+            }.onFailure { ex2 ->
+                EngineerClient.logger.warn("[autoupdate] powershell swap failed: {}", ex2.message)
+            }
         }
     }
 
