@@ -39,12 +39,12 @@ object AutoUpdate : Module(
 ) {
     const val DEFAULT_REPO = "pepsinon/Pipsi-Client"
 
-    private val updateRepo by StringSetting(
+    private val updateRepo = StringSetting(
         "Update Repo", DEFAULT_REPO, 96,
         "GitHub owner/repo the Pepsi releases live in; empty turns the update checker off.",
         placeholder = "owner/repo",
     )
-    private val checkNow by ActionSetting(
+    private val checkNow = ActionSetting(
         "Check for updates",
         "Checks GitHub now and prints the newest Pepsi release in chat.",
     ) { sendLink() }
