@@ -104,13 +104,20 @@ class ModuleView(val module: Module) {
     private var matchQuery: String? = null
     private var nameMatch = true
     private var settingMatch: Set<SettingView> = emptySet()
+    private val matchCache = mutableMapOf<String, Pair<Boolean, Set<SettingView>>>()
 
     private fun match(query: String) {
-        if (query == matchQuery) return
-        matchQuery = query
+        val cached = matchQuery?.let { matchCache[it] }
+        if (cached != null && query == matchQuery) {
+            nameMatch = cached.first
+            settingMatch = cached.second
+            return
+        }
         nameMatch = query.isEmpty() || module.name.contains(query, true)
         settingMatch = if (nameMatch) emptySet()
             else views.filter { it.setting !is com.adm.clickgui.settings.impl.DropdownSetting && it.setting.name.contains(query, true) }.toSet()
+        matchCache[query] = nameMatch to settingMatch
+        matchQuery = query
     }
 
     /** Updates the animations for this frame and returns the height to lay it out at. */
