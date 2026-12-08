@@ -330,7 +330,5 @@ class HudEditor(private val parent: Screen?) : Screen(Component.literal("HUD Edi
             "snap to closest grid", "center selected horizontally", "center selected vertically",
             "cycle selected component", "link / unlink selected", "turn component on / off", "scale selected component",
         )
-        /** Cached once: the INFO strings never change, so their widths don't either. */
-        private val longestInfo by lazy { INFO.maxOf { Minecraft.getInstance().font.width(it) } }
     }
 }
