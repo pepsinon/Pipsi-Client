@@ -17,44 +17,6 @@ import net.minecraft.util.ARGB
 import kotlin.math.max
 import kotlin.math.min
 
-enum class GuiTheme {
-    PURPLE, BLUE, RED, GREEN, DARK
-}
-
-data class ThemeColors(
-    val background: Color,
-    val surface: Color,
-    val accent: Color,
-)
-
-private val THEME_COLORS: Map<GuiTheme, ThemeColors> = mapOf(
-    GuiTheme.PURPLE to ThemeColors(
-        background = Color(20, 0, 30),
-        surface = Color(35, 10, 50),
-        accent = Color(170, 0, 255),
-    ),
-    GuiTheme.BLUE to ThemeColors(
-        background = Color(8, 16, 30),
-        surface = Color(18, 32, 52),
-        accent = Color(45, 126, 255),
-    ),
-    GuiTheme.RED to ThemeColors(
-        background = Color(30, 8, 16),
-        surface = Color(52, 18, 32),
-        accent = Color(255, 60, 60),
-    ),
-    GuiTheme.GREEN to ThemeColors(
-        background = Color(8, 30, 16),
-        surface = Color(18, 52, 32),
-        accent = Color(60, 255, 60),
-    ),
-    GuiTheme.DARK to ThemeColors(
-        background = Color(8, 8, 8),
-        surface = Color(20, 20, 20),
-        accent = Color(200, 200, 200),
-    ),
-)
-
 object Theme {
     const val WIDTH = 140
     const val ROW = 21
@@ -66,9 +28,9 @@ object Theme {
     const val CAP = 5
     const val INNER = WIDTH - PAD * 2
 
-    val background: Color get() = THEME_COLORS[ClickGUIModule.guiTheme]!!.background
-    val surface: Color get() = THEME_COLORS[ClickGUIModule.guiTheme]!!.surface
-    val accent: Color get() = THEME_COLORS[ClickGUIModule.guiTheme]!!.accent
+    val background: Color get() = Color(8, 16, 30)
+    val surface: Color get() = Color(18, 32, 52)
+    val accent: Color get() = ClickGUIModule.clickGUIColor
     val shadow = Color(0, 0, 0, 0.4f).rgba
     val muted = Colors.MINECRAFT_GRAY.rgba
     const val WHITE = -1
