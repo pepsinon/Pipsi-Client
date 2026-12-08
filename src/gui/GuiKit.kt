@@ -66,11 +66,24 @@ object Theme {
     const val CAP = 5
     const val INNER = WIDTH - PAD * 2
 
-    private val current: GuiTheme get() = ClickGUIModule.guiTheme
+    private var cachedTheme: GuiTheme? = null
+    private var cachedBackground: Color? = null
+    private var cachedSurface: Color? = null
+    private var cachedAccent: Color? = null
 
-    val background: Color get() = THEME_COLORS[current]!!.background
-    val surface: Color get() = THEME_COLORS[current]!!.surface
-    val accent: Color get() = THEME_COLORS[current]!!.accent
+    private fun refresh() {
+        val t = ClickGUIModule.guiTheme
+        if (cachedTheme == t) return
+        cachedTheme = t
+        val c = THEME_COLORS[t]!!
+        cachedBackground = c.background
+        cachedSurface = c.surface
+        cachedAccent = c.accent
+    }
+
+    val background: Color get() { refresh(); cachedBackground!! }
+    val surface: Color get() { refresh(); cachedSurface!! }
+    val accent: Color get() { refresh(); cachedAccent!! }
     val shadow = Color(0, 0, 0, 0.4f).rgba
     val muted = Colors.MINECRAFT_GRAY.rgba
     const val WHITE = -1
