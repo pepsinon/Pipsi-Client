@@ -54,7 +54,7 @@ object Croesus : Module(
     private val includeKey by BooleanSetting("Include Key", desc = "Count Dungeon Chest Key as unclaimed.").withDependency { hideClaimed }
     private val minimized by BooleanSetting("Minimized", false, desc = "Only display profit for each chest instead of all items.")
     private val includeEssence by BooleanSetting("Include Essence", true, desc = "Counts essence in chest profit.")
-    private val slotProfit by BooleanSetting("Slot Profit", true, desc = "Shows each chest's profit under it in the run's chest menu.")
+    private val slotProfit by BooleanSetting("Slot Profit", false, desc = "Shows each chest's profit under it in the run's chest menu.")
     private val blacklist by StringSetting("Profit Blacklist", "", 256, desc = "Item names or ids counted as worth nothing, comma separated.", placeholder = "Mimic Fragment, DUNGEON_DISC_1")
     private val rerollGuard by NumberSetting("Reroll Guard", 5, 0..100, desc = "Blocks rerolling a chest worth more than this; hold Ctrl to reroll anyway. 0 is off.", unit = "M")
 
@@ -100,7 +100,6 @@ object Croesus : Module(
     private val rewardChestTitle = Regex("^(Wood|Iron|Gold|Diamond|Emerald|Obsidian|Bedrock)(?: Chest)?$")
     private val menuTitle = Regex("^(?:\\(\\d+/\\d+\\) )?Croesus$")
     private val runTitle = Regex("^(?:Master )?Catacombs - ([FloorVI\\d ]*)$")
-    private val runEndLine = Regex("^\\s*(?:Master Mode )?(?:The )?Catacombs - (?:Entrance|Floor .{1,3})$")
     private val bookLine = Regex("^Enchanted Book \\(?([\\w ]+) (\\w+)\\)$")
     private val bookData = Regex("^\\{([a-zA-Z0-9_]+):(\\d+)}$")
     private val essenceLine = Regex("^(\\w+) Essence x(\\d+)$")
@@ -151,7 +150,6 @@ object Croesus : Module(
     private var countedThisRun = false
     private var countShown = -1
     private var countLine = ""
-    @Volatile private var runProfit = 0.0
 
     private const val MAX_CHESTS = 60
     private const val WIPE_LINE = "Warning! The instance will close in 10s."
@@ -274,19 +272,12 @@ object Croesus : Module(
                 // A wiped run gives no chest.
                 countedThisRun = false
                 setChestCount(openedChests - 1)
-            } else if (runEndLine.containsMatchIn(message)) {
-                val total = ItemWorth.coins(runProfit)
-                val color = if (runProfit >= 0) "§2" else "§c"
-                EngineerClient.msg("§7Run profit: ${color}${total}§7 (${openedChests} chests)")
-                runProfit = 0.0
-                openedChests = 0
-                countedThisRun = false
             }
         }
 
         on<LevelEvent.Load> { countedThisRun = false }
 
-        on<FloorEnterEvent> { openedLines = emptyList(); runProfit = 0.0; openedChests = 0 }
+        on<FloorEnterEvent> { openedLines = emptyList() }
 
         on<GuiEvent.SlotClick> {
             if (viewOf(screen) != View.REWARD_CHEST) return@on
@@ -305,7 +296,6 @@ object Croesus : Module(
     }
 
     private fun recordOpened(title: String, profit: Double) {
-        runProfit += profit
         val line = "§f$title§7: ${if (profit >= 0) "§2+" else "§c"}${"%,.0f".format(profit)}"
         openedLines = (openedLines + line).takeLast(10)
     }
