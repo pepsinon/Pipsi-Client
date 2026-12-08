@@ -107,6 +107,7 @@ object EngineerClient : ClientModInitializer {
             com.engineerclient.dungeon.DungeonQueue,
             com.engineerclient.render.ItemAnimations,
             com.engineerclient.splits.DungeonSplits,
+            com.engineerclient.pov.PosePov,
         )
     }
 
@@ -170,6 +171,7 @@ object EngineerClient : ClientModInitializer {
         }
         runCatching { com.engineerclient.misc.LaunchStats.install() }
         safely("leap order") { com.engineerclient.misc.LeapOrder.install() }
+        safely("pov previews") { com.engineerclient.pov.PovInLeapMenu.install() }
         safely("runs logger") { com.engineerclient.skyblock.RunsLogger.install() }
 
         // Modules default OFF and only ModuleConfig.load() toggles saved state — on a

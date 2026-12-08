@@ -118,7 +118,7 @@ object AdmClickGui : Screen(Component.literal("ADM")) {
         }
         ui.hoverEnabled = dragMove == null
         search.draw(ui, sx0, sy0, sx0 + SEARCH_W, sy0 + SEARCH_H, "Search...", centered = true, radius = 0f)
-        ui.text("§lADM", 6, vh - 14, ClickGUIModule.clickGUIColor.rgba)
+        ui.text("§lADM", 6, vh - 14, Theme.accent.rgba)
         drawTooltip(ui)
         graphics.pose().popMatrix()
         hits = frameHits

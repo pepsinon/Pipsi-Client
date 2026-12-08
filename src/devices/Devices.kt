@@ -62,14 +62,14 @@ object Devices : Module(
     val practiceSize by NumberSetting("Practice Size", 1.0, 1.0..3.0, 0.5, desc = "How big (and as many times farther) the device is drawn.").withDependency { ssPracticeDrop }
 
     // ------------------------------------------------------------------ Arrow Align
-    private val alignDrop by DropdownSetting("Arrow Align", false, desc = "The Arrow Align device (S3).")
+    private val alignDrop by DropdownSetting("Arrow Align", true, desc = "The Arrow Align device (S3).")
     val arrowAlign by BooleanSetting("Enable Arrow Align", true, desc = "Shows how many clicks each frame needs.").withDependency { alignDrop }
     val alignBlockWrong by BooleanSetting("Align Block Wrong Clicks", true, desc = "Blocks clicks on frames already right; sneak overrides.").withDependency { alignDrop }
     val preventKey by KeybindSetting("Prevent Blocking", InputConstants.KEY_LSHIFT, "Wrong clicks go through while held.").withDependency { alignDrop && alignBlockWrong }
     val invertKey by BooleanSetting("Invert Key", false, desc = "Wrong clicks are blocked only while the key is held.").withDependency { alignDrop && alignBlockWrong }
 
     // ------------------------------------------------------------------ Arrows Device
-    private val arrowsDrop by DropdownSetting("Arrows Device", false, desc = "The Arrows Device (i4, S4).")
+    private val arrowsDrop by DropdownSetting("Arrows Device", true, desc = "The Arrows Device (i4, S4).")
     val arrowsDevice by BooleanSetting("Enable Arrows Device", true, desc = "Marks hit blocks and the target.").withDependency { arrowsDrop }
     val markedColor by ColorSetting("Marked Position", Colors.MINECRAFT_AQUA.withAlpha(0.5f), true, desc = "Blocks already hit.").withDependency { arrowsDrop }
     val targetColor by ColorSetting("Target Position", Colors.MINECRAFT_LIGHT_PURPLE.withAlpha(0.5f), true, desc = "The block to hit.").withDependency { arrowsDrop }
