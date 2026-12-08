@@ -90,11 +90,15 @@ class ModuleView(val module: Module) {
     private var headerAccent = 0
     private var headerColor = 0
 
-    /** Text offsets, measured again only when the menu opens. */
+    /** Text offsets, measured once and cached. */
+    private val nameWidth by lazy { mc.font.width(module.name) }
+    private val minusWidth by lazy { mc.font.width("-") }
+    private val plusWidth by lazy { mc.font.width("+") }
+
     fun layout() {
-        nameX = (Theme.WIDTH - mc.font.width(module.name)) / 2
-        minusX = Theme.WIDTH - Theme.PAD - mc.font.width("-")
-        plusX = Theme.WIDTH - Theme.PAD - mc.font.width("+")
+        nameX = (Theme.WIDTH - nameWidth) / 2
+        minusX = Theme.WIDTH - Theme.PAD - minusWidth
+        plusX = Theme.WIDTH - Theme.PAD - plusWidth
     }
 
     private var matchQuery: String? = null
