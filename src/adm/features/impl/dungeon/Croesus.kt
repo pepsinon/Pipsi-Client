@@ -54,7 +54,7 @@ object Croesus : Module(
     private val includeKey by BooleanSetting("Include Key", desc = "Count Dungeon Chest Key as unclaimed.").withDependency { hideClaimed }
     private val minimized by BooleanSetting("Minimized", false, desc = "Only display profit for each chest instead of all items.")
     private val includeEssence by BooleanSetting("Include Essence", true, desc = "Counts essence in chest profit.")
-    private val slotProfit by BooleanSetting("Slot Profit", false, desc = "Shows each chest's profit under it in the run's chest menu.")
+    private val slotProfit by BooleanSetting("Slot Profit", true, desc = "Shows each chest's profit under it in the run's chest menu.")
     private val blacklist by StringSetting("Profit Blacklist", "", 256, desc = "Item names or ids counted as worth nothing, comma separated.", placeholder = "Mimic Fragment, DUNGEON_DISC_1")
     private val rerollGuard by NumberSetting("Reroll Guard", 5, 0..100, desc = "Blocks rerolling a chest worth more than this; hold Ctrl to reroll anyway. 0 is off.", unit = "M")
 

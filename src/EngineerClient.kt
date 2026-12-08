@@ -109,6 +109,7 @@ object EngineerClient : ClientModInitializer {
             com.engineerclient.splits.DungeonSplits,
             com.engineerclient.pov.PosePov,
             com.adm.features.impl.dungeon.ClassAbilities,
+            com.engineerclient.devices.Devices,
         )
     }
 
