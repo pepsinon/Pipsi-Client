@@ -208,7 +208,7 @@ class HudEditor(private val parent: Screen?) : Screen(Component.literal("HUD Edi
 
         drawCrosshair(graphics, width / 2, height / 2)
 
-        val longest = longestInfo
+        val longest = INFO.maxOf { font.width(it) }
         for (i in INFO.indices) {
             val y = height - (font.lineHeight + 1) * (INFO.size - i)
             graphics.text(font, INFO[i], 1, y, WHITE, true)

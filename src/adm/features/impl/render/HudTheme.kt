@@ -33,7 +33,7 @@ object HudTheme : Module(
 
     private val theme by SelectorSetting(
         "Theme",
-        Theme.VANILLA,
+        Theme.PEPSI,
         desc = "Palette used for the tab list, scoreboard and hotbar.",
     )
 

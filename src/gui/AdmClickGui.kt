@@ -28,7 +28,7 @@ object AdmClickGui : Screen(Component.literal("ADM")) {
     private var full = mutableListOf<Panel>()
     private var solo: Module? = null
     private var builtFor = -1
-    private val hits = ArrayList<Hit>()
+    private var hits = ArrayList<Hit>()
 
     var focus: Any? = null
         private set
@@ -99,8 +99,8 @@ object AdmClickGui : Screen(Component.literal("ADM")) {
         (focus as? TextField)?.let { mc.textInputManager().startTextInput(it) }
         val mx = mouseX / scale.toDouble()
         val my = mouseY / scale.toDouble()
-        hits.clear()
-        val ui = Ui(graphics, mx, my, hits)
+        val frameHits = ArrayList<Hit>()
+        val ui = Ui(graphics, mx, my, frameHits)
         val query = search.text.trim()
         val sx0 = vw / 2 - SEARCH_W / 2
         val sy0 = vh - SEARCH_BOTTOM
@@ -118,9 +118,10 @@ object AdmClickGui : Screen(Component.literal("ADM")) {
         }
         ui.hoverEnabled = dragMove == null
         search.draw(ui, sx0, sy0, sx0 + SEARCH_W, sy0 + SEARCH_H, "Search...", centered = true, radius = 0f)
-        ui.text("§lADM", 6, vh - 14, Theme.accent.rgba)
+        ui.text("§lADM", 6, vh - 14, ClickGUIModule.clickGUIColor.rgba)
         drawTooltip(ui)
         graphics.pose().popMatrix()
+        hits = frameHits
     }
 
     private fun drawTooltip(ui: Ui) {

@@ -39,12 +39,12 @@ object AutoUpdate : Module(
 ) {
     const val DEFAULT_REPO = "pepsinon/Pipsi-Client"
 
-    private val updateRepo = StringSetting(
+    private val updateRepo by StringSetting(
         "Update Repo", DEFAULT_REPO, 96,
         "GitHub owner/repo the Pepsi releases live in; empty turns the update checker off.",
         placeholder = "owner/repo",
     )
-    private val checkNow = ActionSetting(
+    private val checkNow by ActionSetting(
         "Check for updates",
         "Checks GitHub now and prints the newest Pepsi release in chat.",
     ) { sendLink() }
@@ -189,7 +189,7 @@ object AutoUpdate : Module(
     private fun tell(u: Update) {
         val whenText = ago(u.published)
         val line = buildString {
-            append("§eNew Pepsi update §f${u.version}§e available")
+            append("§eNew Pepsi update §f$u.version§e available")
             if (whenText.isNotEmpty()) append(" §7(released $whenText)")
         }
         EngineerClient.msg(Component.literal(line).append(downloadLink(u)))
@@ -202,7 +202,7 @@ object AutoUpdate : Module(
             if (u.notes.isNotEmpty()) append("\n§7").append(u.notes)
             append("\n§8").append(u.page)
         }
-        s.withClickEvent(ClickEvent.RunCommand("/pepsi autoupdate download"))
+        s.withClickEvent(ClickEvent(ClickEvent.Action.RUN_COMMAND, "/pepsi autoupdate download"))
             .withHoverEvent(HoverEvent.ShowText(Component.literal(hover)))
     }
 
@@ -254,7 +254,7 @@ object AutoUpdate : Module(
             u.jarUrl.isEmpty() -> return EngineerClient.msg("§cThe release has no jar asset; download it by hand from the release page.")
             staged != null -> return EngineerClient.msg("§a${u.version} is ready and goes in when the game closes.")
         }
-        val jar = current ?: return EngineerClient.msg("§7Could not find the running jar.")
+        val jar = current
         val tmp = jar.resolveSibling("${jar.fileName}.tmp")
         // Remove any stale tmp from a previous failed attempt.
         runCatching { Files.deleteIfExists(tmp) }
