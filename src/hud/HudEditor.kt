@@ -208,7 +208,7 @@ class HudEditor(private val parent: Screen?) : Screen(Component.literal("HUD Edi
 
         drawCrosshair(graphics, width / 2, height / 2)
 
-        val longest = INFO.maxOf { font.width(it) }
+        val longest = longestInfo
         for (i in INFO.indices) {
             val y = height - (font.lineHeight + 1) * (INFO.size - i)
             graphics.text(font, INFO[i], 1, y, WHITE, true)
@@ -330,5 +330,7 @@ class HudEditor(private val parent: Screen?) : Screen(Component.literal("HUD Edi
             "snap to closest grid", "center selected horizontally", "center selected vertically",
             "cycle selected component", "link / unlink selected", "turn component on / off", "scale selected component",
         )
+        /** Cached once: the INFO strings never change, so their widths don't either. */
+        private val longestInfo by lazy { INFO.maxOf { Minecraft.getInstance().font.width(it) } }
     }
 }
