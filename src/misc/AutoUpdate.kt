@@ -4,6 +4,7 @@ import com.adm.clickgui.settings.impl.ActionSetting
 import com.adm.clickgui.settings.impl.StringSetting
 import com.adm.features.Category
 import com.adm.features.Module
+import com.adm.utils.sendCommand
 import com.engineerclient.EngineerClient
 import com.google.gson.JsonParser
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback
@@ -28,7 +29,7 @@ import java.time.Instant
  * Auto Update: one Click GUI module that checks pepsinon/Pipsi-Client's GitHub releases, tells you
  * when a newer build is out with a clickable [Download], downloads the jar to the mods folder as
  * `.tmp`, and swaps it in for the running jar when the game closes. On any failure the old jar is
- * left untouched and the failure is reported in chat.
+ * left untouched.
  */
 object AutoUpdate : Module(
     name = "Auto Update",
@@ -39,12 +40,12 @@ object AutoUpdate : Module(
 ) {
     const val DEFAULT_REPO = "pepsinon/Pipsi-Client"
 
-    private val updateRepo by StringSetting(
+    private val updateRepo = StringSetting(
         "Update Repo", DEFAULT_REPO, 96,
         "GitHub owner/repo the Pepsi releases live in; empty turns the update checker off.",
         placeholder = "owner/repo",
     )
-    private val checkNow by ActionSetting(
+    private val checkNow = ActionSetting(
         "Check for updates",
         "Checks GitHub now and prints the newest Pepsi release in chat.",
     ) { sendLink() }
@@ -183,13 +184,13 @@ object AutoUpdate : Module(
         if (alerted == u.version) return
         alerted = u.version
         markSeen(u.version)
-        EngineerClient.mc.schedule { EngineerClient.safely("update alert") { tell(u) } }
+        EngineerClient.mc.execute { EngineerClient.safely("update alert") { tell(u) } }
     }
 
     private fun tell(u: Update) {
         val whenText = ago(u.published)
         val line = buildString {
-            append("§eNew Pepsi update §f$u.version§e available")
+            append("§eNew Pepsi update §f${u.version}§e available")
             if (whenText.isNotEmpty()) append(" §7(released $whenText)")
         }
         EngineerClient.msg(Component.literal(line).append(downloadLink(u)))
@@ -202,7 +203,7 @@ object AutoUpdate : Module(
             if (u.notes.isNotEmpty()) append("\n§7").append(u.notes)
             append("\n§8").append(u.page)
         }
-        s.withClickEvent(ClickEvent(ClickEvent.Action.RUN_COMMAND, "/pepsi autoupdate download"))
+        s.withClickEvent(ClickEvent.RunCommand("/pepsi autoupdate download"))
             .withHoverEvent(HoverEvent.ShowText(Component.literal(hover)))
     }
 
@@ -215,7 +216,7 @@ object AutoUpdate : Module(
         EngineerClient.msg("§7Checking $repoName for a new Pepsi release...")
         Thread.ofVirtual().name("pepsi-autoupdate-check").start {
             val u = fetchLatest()
-            EngineerClient.mc.schedule {
+            EngineerClient.mc.execute {
                 if (u == null) {
                     EngineerClient.msg("§7No release found yet; check \"Update Repo\" or try again in a moment.")
                 } else {
@@ -306,11 +307,7 @@ object AutoUpdate : Module(
             val pid = ProcessHandle.current().pid()
             fun q(p: Path) = "'" + p.toString().replace("'", "''") + "'"
             val script = "Wait-Process -Id $pid -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500; Move-Item -Force -LiteralPath ${q(tmp)} -Destination ${q(current)}"
-            runCatching {
-                ProcessBuilder("powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", script).start()
-            }.onFailure { ex2 ->
-                EngineerClient.logger.warn("[autoupdate] powershell swap failed: {}", ex2.message)
-            }
+            runCatching { ProcessBuilder("powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", script).start() }
         }
     }
 
