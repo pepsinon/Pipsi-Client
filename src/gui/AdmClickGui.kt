@@ -99,8 +99,8 @@ object AdmClickGui : Screen(Component.literal("ADM")) {
         (focus as? TextField)?.let { mc.textInputManager().startTextInput(it) }
         val mx = mouseX / scale.toDouble()
         val my = mouseY / scale.toDouble()
-        val frameHits = ArrayList<Hit>()
-        val ui = Ui(graphics, mx, my, frameHits)
+        hits.clear()
+        val ui = Ui(graphics, mx, my, hits)
         val query = search.text.trim()
         val sx0 = vw / 2 - SEARCH_W / 2
         val sy0 = vh - SEARCH_BOTTOM
@@ -121,7 +121,6 @@ object AdmClickGui : Screen(Component.literal("ADM")) {
         ui.text("§lADM", 6, vh - 14, Theme.accent.rgba)
         drawTooltip(ui)
         graphics.pose().popMatrix()
-        hits = frameHits
     }
 
     private fun drawTooltip(ui: Ui) {
