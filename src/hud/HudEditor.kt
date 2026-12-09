@@ -269,7 +269,12 @@ class HudEditor(private val parent: Screen?) : Screen(Component.literal("HUD Edi
     }
 
     private fun drawLink(g: GuiGraphicsExtractor, x0: Int, y0: Int, x1: Int, y1: Int) {
-        g.fill(min(x0, x1), min(y0, y1), max(x0, x1) + 1, max(y0, y1) + 1, LINK_COLOR)
+        val steps = kotlin.math.max(kotlin.math.abs(x1 - x0), kotlin.math.abs(y1 - y0)) / 3
+        for (i in 0..steps) {
+            val px = x0 + (x1 - x0) * i / kotlin.math.max(steps, 1)
+            val py = y0 + (y1 - y0) * i / kotlin.math.max(steps, 1)
+            g.fill(px, py, px + 1, py + 1, LINK_COLOR)
+        }
     }
 
     private fun gridLines(size: Int): List<Int> =

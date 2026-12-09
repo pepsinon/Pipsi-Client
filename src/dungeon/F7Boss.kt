@@ -65,6 +65,7 @@ object F7Boss {
             CORE_OPEN -> coreOpen = true
             else -> if (s.endsWith(RUN_END)) ended = true
         }
+        if (s in STORM_CRUSHED) EngineerClient.msg("§cStorm crushed!")
         P3Progress.line(s, task)
     }
 
@@ -72,7 +73,7 @@ object F7Boss {
         if (s.isEmpty()) return false
         return when (s[s.length - 1]) {
             '?' -> s == GOLDOR_START
-            '!' -> s == CORE_OPEN || s == GATE || s == MAXOR_START
+            '!' -> s == CORE_OPEN || s == GATE || s == MAXOR_START || s in STORM_CRUSHED
             '.' -> s == STORM_START
             '<' -> s.endsWith(RUN_END)
             else -> false
