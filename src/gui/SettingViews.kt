@@ -506,7 +506,7 @@ class CrosshairGridView(override val setting: StringSetting) : SettingView(setti
                 ui.g.roundedRect(px, py, px + cell - 1, py + cell - 1,
                     if (filled) Crosshair.drawingColor.rgba else Theme.surface.rgba, Corners(0f))
                 ui.g.roundedRectOutlined(px, py, px + cell, py + cell,
-                    Theme.accent.rgba, 0.5f, Corners(0f))
+                    Theme.surface.rgba, Theme.accent.rgba, 0.5f, Corners(0f))
 
                 if (ui.hovered(px, py, px + cell, py + cell)) {
                     ui.g.roundedRect(px, py, px + cell - 1, py + cell - 1,

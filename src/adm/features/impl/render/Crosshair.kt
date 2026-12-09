@@ -43,7 +43,7 @@ object Crosshair : Module(
     private val editGrid by BooleanSetting("Edit Grid", false, desc = "Click pixels in the grid below to toggle them on/off.").withDependency { style == Style.DRAWING }
 
     /** Grid as text: rows separated by '/', '#' = filled pixel. Shown when not editing. */
-    private val gridString by StringSetting("Grid", "", 400, "Pixel grid: rows separated by '/', '#' = filled pixel.", placeholder = "..#../..#../#####/..#../..#/").withDependency { style == Style.DRAWING && !editGrid }
+    private var gridString by StringSetting("Grid", "", 400, "Pixel grid: rows separated by '/', '#' = filled pixel.", placeholder = "..#../..#../#####/..#../..#/").withDependency { style == Style.DRAWING && !editGrid }
 
     @Volatile private var grid: BooleanArray? = null
     @Volatile private var gridSizeVal = 0
