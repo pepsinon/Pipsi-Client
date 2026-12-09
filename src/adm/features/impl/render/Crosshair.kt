@@ -80,6 +80,10 @@ object Crosshair : Module(
     @JvmStatic
     fun skipsVanilla(): Boolean = !enabled
 
+    /** The crosshair's tint colour (0 when disabled), so the mixin can blit it. */
+    @JvmStatic
+    fun tint(): Int = if (enabled) color.rgba else 0
+
     /** Draws the chosen crosshair in place of the vanilla one. */
     @JvmStatic
     fun draw(graphics: GuiGraphicsExtractor) {
