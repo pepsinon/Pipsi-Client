@@ -19,6 +19,8 @@ import net.minecraft.client.input.KeyEvent
 import net.minecraft.client.input.MouseButtonEvent
 import net.minecraft.network.chat.Component
 import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sign
 
@@ -326,4 +328,5 @@ class HudEditor(private val parent: Screen?) : Screen(Component.literal("HUD Edi
             "cycle selected component", "link / unlink selected", "turn component on / off", "scale selected component",
         )
         private val longestInfo by lazy { INFO.maxOf { Minecraft.getInstance().font.width(it) } }
+    }
 }
