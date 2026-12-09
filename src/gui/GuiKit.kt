@@ -81,9 +81,9 @@ object Theme {
         cachedAccent = c.accent
     }
 
-    val background: Color get() { refresh(); cachedBackground!! }
-    val surface: Color get() { refresh(); cachedSurface!! }
-    val accent: Color get() { refresh(); cachedAccent!! }
+    val background: Color get() { refresh(); return cachedBackground!! }
+    val surface: Color get() { refresh(); return cachedSurface!! }
+    val accent: Color get() { refresh(); return cachedAccent!! }
     val shadow = Color(0, 0, 0, 0.4f).rgba
     val muted = Colors.MINECRAFT_GRAY.rgba
     const val WHITE = -1

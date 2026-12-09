@@ -2,6 +2,7 @@ package com.adm.features.impl.dungeon
 
 import com.adm.AdmMod
 import com.engineerclient.EcConfig
+import com.engineerclient.EngineerClient
 import com.engineerclient.hud.EngineerHudCache
 import com.engineerclient.skyblock.ItemWorth
 import com.adm.AdmMod.scope
