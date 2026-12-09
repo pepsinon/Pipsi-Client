@@ -27,7 +27,7 @@ object ClickGUIModule : Module(
     val clickGUIColor by ColorSetting("Color", Color(45, 126, 255), desc = "The color of the Click GUI.")
     val guiTheme by SelectorSetting(
         "GUI Theme",
-        GuiTheme.PURPLE,
+        GuiTheme.BLUE,
         desc = "The color scheme of the Click GUI.",
     )
     private val action by ActionSetting("Open HUD Editor", desc = "Opens the HUD editor when clicked.") { mc.setScreenAndShow(HudManager) }

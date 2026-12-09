@@ -22,9 +22,9 @@ public class GuiGraphicsThemeMixin {
     private void ec$themeHotbar(RenderPipeline pipeline, Identifier id, int x, int y, int width, int height, CallbackInfo ci) {
         String path = id.getPath();
         if (path.equals("hud/crosshair")) {
-            int crosshair = Crosshair.tint();
-            if (crosshair != 0) {
-                ((GuiGraphicsExtractor) (Object) this).blitSprite(pipeline, id, x, y, width, height, crosshair);
+            // Crosshair is fully drawn by HudCrosshairMixin -> Crosshair.draw();
+            // Don't also blit the sprite here, or it draws twice.
+            if (!Crosshair.skipsVanilla()) {
                 ci.cancel();
             }
             return;

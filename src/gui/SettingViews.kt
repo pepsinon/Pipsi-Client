@@ -9,6 +9,7 @@ import com.adm.clickgui.settings.RenderableSetting
 import com.adm.clickgui.settings.Setting
 import com.adm.clickgui.settings.impl.*
 import com.adm.features.impl.render.ClickGUIModule
+import com.adm.features.impl.render.Crosshair
 import com.adm.utils.Color
 import com.adm.utils.Color.Companion.darker
 import com.adm.utils.Color.Companion.hsbMax
@@ -48,7 +49,7 @@ abstract class SettingView(base: RenderableSetting<*>) {
             is SelectorSetting<*> -> SelectorView(s)
             is ColorSetting -> ColorView(s)
             is KeybindSetting -> KeybindView(s)
-            is StringSetting -> StringView(s)
+            is StringSetting -> if (s.name == "Grid") CrosshairGridView(s) else StringView(s)
             is ActionSetting -> ActionView(s)
             is DropdownSetting -> DropdownView(s)
             is HUDSetting -> HudView(s)
@@ -468,5 +469,54 @@ class PlainView(setting: RenderableSetting<*>) : SettingView(setting) {
     override fun height() = rowHeight(0)
     override fun draw(ui: Ui, x: Int, y: Int) {
         label(ui, x, y, height(), color = Theme.muted)
+    }
+}
+
+/** Clickable pixel grid for the Crosshair module's Drawing mode. Click a pixel to toggle it on/off. */
+class CrosshairGridView(override val setting: StringSetting) : SettingView(setting) {
+    private val cell = 8
+
+    override fun height(): Int {
+        if (!Crosshair.isEditing) return Theme.SETTING + 20
+        val n = Crosshair.drawingGridSize
+        if (n == 0) return Theme.SETTING + 20
+        return Theme.SETTING + n * cell + 8
+    }
+
+    override fun draw(ui: Ui, x: Int, y: Int) {
+        label(ui, x, y, Theme.SETTING)
+
+        if (!Crosshair.isEditing) {
+            ui.text(setting.value, x + Theme.PAD, y + Theme.SETTING + 2)
+            return
+        }
+
+        val n = Crosshair.drawingGridSize
+        val g = Crosshair.drawingGrid ?: return
+        if (n == 0) return
+
+        val startX = x + Theme.PAD
+        val startY = y + Theme.SETTING + 4
+
+        for (r in 0 until n) {
+            for (c in 0 until n) {
+                val px = startX + c * cell
+                val py = startY + r * cell
+                val filled = g[r * n + c]
+                ui.g.roundedRect(px, py, px + cell - 1, py + cell - 1,
+                    if (filled) Crosshair.drawingColor.rgba else Theme.surface.rgba, Corners(0f))
+                ui.g.roundedRectOutlined(px, py, px + cell, py + cell,
+                    Theme.accent.rgba, 0.5f, Corners(0f))
+
+                if (ui.hovered(px, py, px + cell, py + cell)) {
+                    ui.g.roundedRect(px, py, px + cell - 1, py + cell - 1,
+                        Crosshair.drawingColor.withAlpha(0.3f).rgba, Corners(0f))
+                }
+
+                ui.click(px, py, px + cell, py + cell) {
+                    Crosshair.togglePixel(r, c)
+                }
+            }
+        }
     }
 }

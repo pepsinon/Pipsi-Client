@@ -100,6 +100,7 @@ object EngineerClient : ClientModInitializer {
             com.engineerclient.skyblock.SearchBar,
             com.engineerclient.skyblock.PingMenus,
             com.engineerclient.skyblock.AutoJoinSkyblock,
+            com.engineerclient.skyblock.ExperimentSolver,
             com.engineerclient.visual.Sounds,
             com.engineerclient.render.Visibility,
             com.engineerclient.render.ScrollableTooltip,
