@@ -12,10 +12,8 @@ import com.adm.utils.skyblock.dungeon.DungeonUtils
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 
-/**
- * Rooms with a chest someone found locked, for the lock beside the Prince crown. Only the one who clicked gets the line, so
- * it goes to the party over the link: [TermDoneWarning.KIND], [LOCKED], then the room's last tile (x, z on the 6 x 6 grid).
- */
+// rooms w/ chest found locked -> lock beside Prince crown. Only clicker gets the line, so relayed over link:
+// frame = TermDoneWarning.KIND, LOCKED, room's last tile (x, z on 6x6 grid)
 object LockedChests {
     const val LOCKED = 3
     private const val LINE = "That chest is locked!"

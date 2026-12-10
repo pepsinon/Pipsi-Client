@@ -14,12 +14,10 @@ import com.adm.utils.skyblock.dungeon.DungeonUtils
 import net.minecraft.network.protocol.game.ClientboundSoundPacket
 import net.minecraft.sounds.SoundEvents
 
-/** Your own terminal click and completion sounds in place of Hypixel's ding. */
 object TermSounds {
     private var lastPlayed = 0L
     private var totalClicks = 0
 
-    /** Click sounds replace the terminal's own (the simulator's too). */
     @JvmStatic val replacesClicks get() = Terminals.soundsOn && Terminals.clickSounds
 
     @JvmStatic val silencesClicks get() = replacesClicks || Terminals.mutesClicks
@@ -27,13 +25,13 @@ object TermSounds {
     private val replacing get() = replacesClicks && TerminalUtils.currentTerm != null
 
     fun install() {
-        // Melody: the alert repeats for as long as the lined up pane can be clicked.
+        // melody alert repeats while lined-up pane clickable
         var melodyTicks = 0
         listen({ Terminals.soundsOn || Terminals.melodyAlert || Terminals.mutesClicks || Terminals.researchRisingPitch || Terminals.researchClickGauge }, { melodyTicks = 0; totalClicks = 0 }) {
             on<TickEvent.End> {
                 val m = TerminalUtils.currentTerm as? MelodyHandler
                 if (m == null || !Terminals.melodyAlert || !m.alerting()) { melodyTicks = 0; return@on }
-                if (melodyTicks++ % Terminals.melodyRepeat == 0) playSoundSettings(Terminals.melodySound())
+                if (melodyTicks++ % Terminals.melodyRepeat == 0) playSoundSettings(Terminals.melodySound(), loud = true)
             }
 
             val glow = ScreenEvents.AfterExtract { _, graphics, _, _, _ ->
@@ -43,9 +41,9 @@ object TermSounds {
                     com.engineerclient.render.Vignette.draw(graphics, c.rgba, (c.alphaFloat * 255).toInt())
                 }
             }
-            // Every init and resize gives the screen fresh events, so this registers again each time.
+            // every init/resize gives screen fresh events -> re-register each time; settings can't change while a container is open
             ScreenEvents.AFTER_INIT.register { _, screen, _, _ ->
-                if (screen is AbstractContainerScreen<*>) ScreenEvents.afterExtract(screen).register(glow)
+                if (screen is AbstractContainerScreen<*> && Terminals.melodyAlert && Terminals.melodyVignette) ScreenEvents.afterExtract(screen).register(glow)
             }
 
             on<TerminalEvent.Open> { totalClicks = 0 }
@@ -64,8 +62,8 @@ object TermSounds {
                     totalClicks = maxOf(totalClicks, rem + 1)
                     if (rem > 0) {
                         val pitch = TermSpeedAids.risingPitch(rem, totalClicks)
-                        if (rem == 1) playSoundAtPlayer(SoundEvents.NOTE_BLOCK_PLING.value(), 0.85f, pitch)
-                        else playSoundAtPlayer(SoundEvents.EXPERIENCE_ORB_PICKUP, 0.75f, pitch)
+                        if (rem == 1) playSoundAtPlayer(SoundEvents.NOTE_BLOCK_PLING.value(), 0.85f * Terminals.risingPitchVolume, pitch, loud = true)
+                        else playSoundAtPlayer(SoundEvents.EXPERIENCE_ORB_PICKUP, 0.75f * Terminals.risingPitchVolume, pitch, loud = true)
                     }
                 }
                 if (!Terminals.soundsOn) return@on
@@ -79,7 +77,7 @@ object TermSounds {
 
             onReceive<ClientboundSoundPacket> {
                 if (!silencesClicks || TerminalUtils.currentTerm == null) return@onReceive
-                // Hypixel's own click sound (the orb), and its completion pling.
+                // Hypixel's click (orb) + completion pling; replaced incl. simulator's
                 if (sound.value() == SoundEvents.EXPERIENCE_ORB_PICKUP ||
                     replacesClicks && sound.value() == SoundEvents.NOTE_BLOCK_PLING.value() && volume == 8f && pitch == 4.047619f) it.cancel()
             }

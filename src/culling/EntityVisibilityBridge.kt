@@ -1,6 +1,7 @@
 package com.engineerclient.culling
 
 import com.adm.features.impl.boss.LividSolver
+import com.adm.features.impl.boss.M4
 import com.adm.features.impl.dungeon.Highlight
 import com.adm.features.impl.dungeon.puzzlesolvers.PuzzleSolvers
 import com.adm.utils.skyblock.dungeon.DungeonUtils
@@ -20,11 +21,7 @@ import net.minecraft.world.entity.item.ItemEntity
 import net.minecraft.world.entity.player.Player
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow
 
-/**
- * Zero-allocation bridge between Pepsi's visibility rules and Aeterna's fast paths
- * so hidden damage numbers, 0 HP tags, dying stands, and mob dialogue never leak through
- * Aeterna's hologram/entity fast paths, while starred mobs and teammates can be preserved.
- */
+// Zero-alloc bridge: our visibility rules -> Aeterna hologram/entity fast paths (hidden damage nums, 0HP tags, dying stands, mob dialogue never leak; starred mobs/teammates kept)
 object EntityVisibilityBridge {
     private const val FLAG_DEATH_ANIM = 1 shl 0
     private const val FLAG_BLAZE = 1 shl 1
@@ -37,6 +34,7 @@ object EntityVisibilityBridge {
     private const val FLAG_SHEEP = 1 shl 8
     private const val FLAG_ARROWS = 1 shl 9
     private const val FLAG_ITEM_HIDE = 1 shl 10
+    private const val FLAG_M4 = 1 shl 11
 
     @JvmField var activeHideMask = 0
     @JvmField var disableGlowingCached = false
@@ -72,6 +70,7 @@ object EntityVisibilityBridge {
         if (Visibility.hidesSheep()) mask = mask or FLAG_SHEEP
         if (Arrows.hidesGroundedArrows() || Arrows.hidesOwnArrowsEnabled()) mask = mask or FLAG_ARROWS
         if (ItemHighlight.isHideEnabled()) mask = mask or FLAG_ITEM_HIDE
+        if (inBoss && M4.hidesActive()) mask = mask or FLAG_M4
         activeHideMask = mask
 
         val disGlow = Visibility.disablesGlowing()
@@ -100,7 +99,14 @@ object EntityVisibilityBridge {
         vh = 31 * vh + ScoreboardNametags.fakeName.hashCode()
         if (vh == 0) vh = 1
         visualHashCached = vh
+        frameSeq++
+        lastCheckedEntity = null
     }
+
+    private var frameSeq = 0
+    private var lastCheckedFrame = -1
+    private var lastCheckedEntity: Entity? = null
+    private var lastCheckedResult = false
 
     @JvmStatic fun isDisableGlowing(): Boolean = disableGlowingCached
     @JvmStatic fun isHideEntityFire(): Boolean = hideEntityFireCached
@@ -108,11 +114,28 @@ object EntityVisibilityBridge {
     @JvmStatic fun visualConfigHash(): Int = visualHashCached
 
     @JvmStatic
-    fun shouldHideByPepsi(entity: Entity): Boolean {
+    fun shouldHideForRenderer(entity: Entity): Boolean {
+        if (lastCheckedFrame == frameSeq && lastCheckedEntity === entity) {
+            return lastCheckedResult
+        }
+        return shouldHideByEngineerClient(entity)
+    }
+
+    @JvmStatic
+    fun shouldHideByEngineerClient(entity: Entity): Boolean {
+        val result = computeShouldHideByEngineerClient(entity)
+        lastCheckedFrame = frameSeq
+        lastCheckedEntity = entity
+        lastCheckedResult = result
+        return result
+    }
+
+    private fun computeShouldHideByEngineerClient(entity: Entity): Boolean {
         val mask = activeHideMask
         if (mask == 0) return false
 
         if (entity is ArmorStand) {
+            if ((mask and FLAG_M4) != 0 && M4.hidesTag(entity)) return true
             if ((mask and FLAG_HIGHLIGHT_TAG) != 0 && Highlight.hidesTag(entity)) return true
             if ((mask and FLAG_DIALOGUE) != 0 && ScoreboardNametags.hidesMobDialogue(entity)) return true
             if ((mask and FLAG_DAMAGE_TAG) != 0 && Visibility.hidesDamageNumber(entity)) return true
@@ -128,10 +151,12 @@ object EntityVisibilityBridge {
             if ((mask and FLAG_HIDE_PLAYERS) != 0 && !Visibility.shouldRenderPlayer(entity)) return true
             if ((mask and FLAG_DEATH_ANIM) != 0 && entity.isDeadOrDying) return true
             if ((mask and FLAG_LIVID) != 0 && LividSolver.hidesWrong(entity)) return true
+            if ((mask and FLAG_M4) != 0 && M4.hidesMob(entity)) return true
             return false
         }
 
         if (entity is LivingEntity) {
+            if ((mask and FLAG_M4) != 0 && M4.hidesMob(entity)) return true
             if (entity is Sheep && (mask and FLAG_SHEEP) != 0) return true
             if ((mask and FLAG_DEATH_ANIM) != 0 && entity.isDeadOrDying) return true
             if ((mask and FLAG_BLAZE) != 0 && PuzzleSolvers.shouldHideBlaze(entity)) return true

@@ -26,16 +26,16 @@ object ItemTweaks : Module(
     description = "Small item and tooltip tweaks.",
     key = null,
 ) {
-    private val removeGearScore by BooleanSetting("Remove Gear Score", false, desc = "Drops the Gear Score line from dungeon item tooltips.").hide()
-    private val noPearlCooldown by BooleanSetting("Disable Ender Pearl Cooldown", false, desc = "Ender pearls never show or wait on the vanilla cooldown.").hide()
-    private val itemQuality by BooleanSetting("Item Quality", true, desc = "Adds a dungeon item's stat boost and floor to its tooltip.").hide()
-    private val oldPlayerHead by BooleanSetting("Old Player Head Size", true, desc = "Draws player heads in slots and in hand at their smaller 1.8 size.").hide()
-    private val hideVanillaEnchants by BooleanSetting("Hide Vanilla Enchants", true, desc = "Drops the vanilla enchantment lines above SkyBlock lore.").hide()
+    private val removeGearScore by BooleanSetting("Remove Gear Score", false, desc = "Drops the Gear Score line from dungeon item tooltips.")
+    private val noPearlCooldown by BooleanSetting("Disable Ender Pearl Cooldown", false, desc = "Ender pearls never show or wait on the vanilla cooldown.")
+    private val itemQuality by BooleanSetting("Item Quality", true, desc = "Adds a dungeon item's stat boost and floor to its tooltip.")
+    private val oldPlayerHead by BooleanSetting("Old Player Head Size", true, desc = "Draws player heads in slots and in hand at their smaller 1.8 size.")
+    private val hideVanillaEnchants by BooleanSetting("Hide Vanilla Enchants", true, desc = "Drops the vanilla enchantment lines above SkyBlock lore.")
     private val noHotbarScroll by BooleanSetting("Disable Hotbar Scroll", true, desc = "The scroll wheel no longer changes your hotbar slot.")
-    private val oldMasterStars by BooleanSetting("Old Master Stars", false, desc = "Master stars as red stars instead of a number.").hide()
-    private val hideCooldowns by BooleanSetting("Hide Item Cooldowns", false, desc = "No cooldown overlay on any item.").hide()
-    private val shovelPath by BooleanSetting("No Shovel Paths", true, desc = "Shovels don't make dirt paths in dungeons.").hide()
-    private val qualityStyle by SelectorSetting("Item Quality Style", QualityStyle.FRACTION, desc = "Stat boost out of 50, or as a percent of the best.").hide()
+    private val oldMasterStars by BooleanSetting("Old Master Stars", false, desc = "Master stars as red stars instead of a number.")
+    private val hideCooldowns by BooleanSetting("Hide Item Cooldowns", false, desc = "No cooldown overlay on any item.")
+    private val shovelPath by BooleanSetting("No Shovel Paths", true, desc = "Shovels don't make dirt paths in dungeons.")
+    private val qualityStyle by SelectorSetting("Item Quality Style", QualityStyle.FRACTION, desc = "Stat boost out of 50, or as a percent of the best.")
 
     init {
         ItemTooltipCallback.EVENT.register { stack, _, _, lines ->
@@ -54,7 +54,7 @@ object ItemTweaks : Module(
 
     enum class QualityStyle(private val label: String) { FRACTION("Out of 50"), PERCENT("Percent"); override fun toString() = label }
 
-    // Master Mode drops share item_tier 4-7 with F4-F7; their Catacombs requirement is the tell.
+    // MM drops share item_tier 4-7 w/ F4-F7; Catacombs requirement distinguishes
     private fun floorOf(tier: Int, req: String): String {
         if (tier <= 0) return "E"
         if (tier >= 8) return "M${tier - 3}"
@@ -68,7 +68,7 @@ object ItemTweaks : Module(
 
     private val hoverNames = IdentityHashMap<Component, Component>()
 
-    // Every item name goes through here, so each name is rewritten once, not every frame.
+    // hot path: every item name; cache rewrite per name
     @JvmStatic
     fun hoverName(name: Component): Component {
         if (!enabled || !oldMasterStars) return name
@@ -80,7 +80,7 @@ object ItemTweaks : Module(
         return shown
     }
 
-    /** "✪✪✪✪✪➋" as it looked before: the first two stars red, no number. */
+    // "✪✪✪✪✪➋" old look: first two stars red, no number
     private fun redStars(name: Component): Component? {
         val chars = StringBuilder()
         val styles = ArrayList<Style>()
@@ -153,7 +153,7 @@ object ItemTweaks : Module(
     @JvmStatic
     fun lockHotbarWheel(): Boolean = enabled && noHotbarScroll
 
-    /** In dungeons a shovel (AOTV and the like) right-clicked on grass makes no path on your side; the click still goes out. */
+    // dungeons: shovel (AOTV etc) right-click on grass makes no client path; click still sent
     @JvmStatic
     fun noShovelPath(stack: net.minecraft.world.item.ItemStack): Boolean =
         enabled && shovelPath && com.adm.utils.skyblock.dungeon.DungeonUtils.inDungeons && stack.`is`(net.minecraft.tags.ItemTags.SHOVELS)

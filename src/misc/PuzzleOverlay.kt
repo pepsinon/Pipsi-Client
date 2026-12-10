@@ -18,11 +18,7 @@ import com.adm.utils.skyblock.dungeon.DungeonUtils
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
 
-/**
- * Puzzle Overlay: "Puzzles(N):" then a line per puzzle, green once completed, orange with a cross once failed, red otherwise, "???" for one not found
- * yet. Always in the tab list's order: each line stays where the tab list has it, so a puzzle found later fills its own
- * "???" instead of moving to the bottom. The Classic style draws it the way ADM's Puzzle HUD did, in the same order.
- */
+// "Puzzles(N):" + line/puzzle: green done, orange+cross failed, red else, "???" unfound. Tab-list order kept -> later-found puzzle fills own "???". Classic style = ADM Puzzle HUD look/order
 object PuzzleOverlay {
     private val mc: Minecraft get() = Minecraft.getInstance()
     private val dropdown = DropdownSetting("Overlay", desc = "Shows settings for the puzzle overlay.")
@@ -46,9 +42,7 @@ object PuzzleOverlay {
 
     private enum class Style(private val label: String) { ADM("ADM"), CLASSIC("Classic"); override fun toString() = label }
 
-    /** The tab list's puzzle section, read once a tick. */
     private var section: TabPuzzles.Section? = null
-    /** Mort's map line has come: the run has started. */
     private var started = false
 
     private val EXAMPLE = TabPuzzles.Section(3, listOf(
@@ -61,7 +55,6 @@ object PuzzleOverlay {
     private val RED = Color(255, 0, 0)
     private val ORANGE = Color(255, 150, 0)
 
-    // shown() before the run starts, and also when the run starting would show it.
     private fun mayShow(): Boolean {
         if (!DungeonUtils.inDungeons || DungeonUtils.inBoss) return false
         return if (started) duringClear else beforeStart || duringClear
@@ -72,7 +65,6 @@ object PuzzleOverlay {
         return if (started) duringClear else beforeStart
     }
 
-    // Lines of the last section drawn, made again only when the section (or the player names setting) changes.
     private var linesFor: TabPuzzles.Section? = null
     private var linesClassic = false
     private var linesNames = false
@@ -136,15 +128,15 @@ object PuzzleOverlay {
     }
 
     fun install() {
-        // Last of Puzzles' additions: the solvers, then timers and draft, then this.
+        // last of Puzzles category: solvers, then timers + draft, then this
         PuzzleSolvers.moveToEnd(listOf("Puzzle Timers", "Draft", "Draft Mode"))
         for (s in listOf(dropdown, hud, beforeStartSetting, duringClearSetting, styleSetting, playerNamesSetting)) PuzzleSolvers.registerSetting(s)
         on<LevelEvent.Load> { started = false; section = null }
         on<MessageEvent.Chat> { if (message.contains(MORT_START)) started = true }
         on<TickEvent.End> {
-            section = if (PuzzleSolvers.enabled && hud.value.enabled && mayShow()) TabPuzzles.read().takeIf { it != section } ?: section else null
+            section = if (PuzzleSolvers.enabled && hud.value.enabled && mayShow()) TabPuzzles.readIfChanged().takeIf { it != section } ?: section else null
         }
-        // Mort's line was missed while off: ADM's splits have it.
+        // Mort's line missed while off -> ADM splits have it
         SubscribeWhile.add(this, { started = DungeonUtils.inDungeons && SplitsManager.currentSplitName() != null }, { section = null }) {
             PuzzleSolvers.enabled && (beforeStart || duringClear)
         }

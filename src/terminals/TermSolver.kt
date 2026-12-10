@@ -6,6 +6,7 @@ import com.engineerclient.terminals.TerminalHandler.Companion.RIGHT
 import com.mojang.blaze3d.platform.InputConstants
 import com.adm.events.GuiEvent
 import com.adm.events.ScreenEvent
+import com.adm.events.core.SubscribeWhile
 import com.adm.events.core.listen
 import com.adm.events.core.on
 import com.adm.utils.Color
@@ -16,7 +17,7 @@ import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen
 import net.minecraft.world.entity.player.Inventory
 
-/** Draws the open terminal's solution and turns your clicks into the terminal's clicks. */
+// Draws open terminal's solution; maps your clicks to terminal clicks.
 object TermSolver {
     private const val CELL = 24
     private var hovered = -1
@@ -76,7 +77,7 @@ object TermSolver {
 
     private fun mouseButton(button: Int) = if (button == InputConstants.MOUSE_BUTTON_RIGHT) RIGHT else LEFT
 
-    /** Ctrl and the drop key held: a vanilla-style slot click that is Ctrl + Q. */
+    // Ctrl + drop key held = vanilla-style Ctrl+Q slot click.
     private fun ctrlDrop(): Boolean {
         val drop = InputConstants.getKey(mc.options.keyDrop.saveString())
         return drop.type == InputConstants.Type.KEYBOARD && InputConstants.isKeyDown(drop.value) &&
@@ -85,7 +86,7 @@ object TermSolver {
 
     private fun customActive() = Terminals.style != Terminals.Style.VANILLA && term != null && mc.gui.screen() is AbstractContainerScreen<*>
 
-    /** The terminal slot under the mouse, in the custom grid or the window; -1 for none. */
+    // Terminal slot under mouse (custom grid or window); -1 none.
     fun slotUnderMouse(screen: AbstractContainerScreen<*>, t: TerminalHandler): Int =
         if (customActive()) hovered else screen.hoveredSlot?.takeIf { it.container !is Inventory }?.index?.takeIf { it < t.area } ?: -1
 
@@ -107,19 +108,21 @@ object TermSolver {
             },
             key = fun ScreenEvent.KeyPress.(): Any {
                 if (!mc.options.keyDrop.matches(input) && mc.options.keyHotbarSlots.none { it.matches(input) }) return false
-                // Ctrl + drop is a right click, as Ctrl + Q throws the whole stack; E takes that over when it's on.
+                // Ctrl+drop = right click (Ctrl+Q throws whole stack); E takes over when on.
                 val ctrl = !Terminals.eRightClick && mc.options.keyDrop.matches(input) && input.hasControlDownWithQuirk()
                 term?.takeIf { hovered >= 0 }?.click(hovered, if (ctrl) RIGHT else LEFT)
                 return true
             },
         ))
 
-        listen({
-            Terminals.solverOn || Terminals.hoverTerms ||
-                Terminals.researchPathLines || Terminals.researchNextPopOut || Terminals.researchHoverOutline ||
-                Terminals.researchMelodyApproach || Terminals.researchContrastNumbers || Terminals.researchRubixSymbols ||
-                Terminals.researchBgDim || Terminals.researchClickGauge
-        }) {
+        listen(::wanted) {
+            on<TerminalEvent.Open> { if (Terminals.style == Terminals.Style.VANILLA) mc.resizeGui() }
+            on<TerminalEvent.Close> { if (Terminals.style == Terminals.Style.VANILLA) mc.resizeGui() }
+        }
+
+        // per-slot/frame GUI handlers do nothing without an open terminal
+        SubscribeWhile.add(Gui, null, TerminalUtils.whileOpen(Gui, ::wanted))
+        Gui.run {
             on<GuiEvent.Render> {
                 val t = term ?: return@on
                 if (Terminals.style != Terminals.Style.VANILLA) return@on
@@ -129,9 +132,8 @@ object TermSolver {
                     guiGraphics.fill(screen.leftPos + 7, screen.topPos + 16, screen.leftPos + screen.imageWidth - 7, screen.topPos + screen.imageHeight - 96, Terminals.backgroundColor.rgba)
                 }
                 if (t.ready || t.early) {
-                    val hoveredSlot = screen.hoveredSlot?.takeIf { it.container !is Inventory }?.index?.takeIf { it < t.area } ?: -1
                     TermSpeedAids.drawPathOverlay(
-                        guiGraphics, t, hoveredSlot,
+                        guiGraphics, t,
                         centerX = { s -> screen.leftPos + screen.menu.slots[s].x + 8f },
                         centerY = { s -> screen.topPos + screen.menu.slots[s].y + 8f },
                     )
@@ -143,12 +145,11 @@ object TermSolver {
                 val t = term ?: return@on
                 if (Terminals.style != Terminals.Style.VANILLA || slot.index >= t.area) return@on
                 val look = t.look(slot.index)
-                val primary = if (Terminals.researchNextPopOut) TermSpeedAids.primaryFor(t, slotUnderMouse(screen as AbstractContainerScreen<*>, t)) else -1
+                val primary = if (Terminals.researchNextPopOut) TermSpeedAids.primaryFor(t) else -1
                 val c = look?.let { color(it.kind) }
                 if (c != null) {
                     val rgba = if (primary >= 0 && slot.index != primary) TermSpeedAids.dimRgba(c.rgba) else c.rgba
                     guiGraphics.fill(slot.x, slot.y, slot.x + 16, slot.y + 16, rgba)
-                    if (t is RubixHandler) TermSpeedAids.drawRubixAccent(guiGraphics, look.kind, slot.x.toFloat(), slot.y.toFloat(), 16f, 16f)
                 }
                 if (t is MelodyHandler && slot.index == t.button) {
                     TermSpeedAids.drawMelodyApproachBar(guiGraphics, t, slot.x.toFloat(), slot.y.toFloat(), 16f, 16f)
@@ -169,12 +170,16 @@ object TermSolver {
 
             on<GuiEvent.DrawTooltip> { if (term != null) cancel() }
 
-            on<TerminalEvent.Open> { if (Terminals.style == Terminals.Style.VANILLA) mc.resizeGui() }
-            on<TerminalEvent.Close> { if (Terminals.style == Terminals.Style.VANILLA) mc.resizeGui() }
-
             on<GuiEvent.Render> { hoverClick(screen, mouseX, mouseY) }
         }
     }
+
+    private object Gui
+
+    private fun wanted() = Terminals.solverOn || Terminals.hoverTerms ||
+        Terminals.researchPathLines || Terminals.researchNextPopOut || Terminals.researchHoverOutline ||
+        Terminals.researchMelodyApproach || Terminals.researchContrastNumbers ||
+        Terminals.researchBgDim || Terminals.researchClickGauge
 
     private fun drawCustom(g: GuiGraphicsExtractor, grid: Grid, t: TerminalHandler, mouseX: Int, mouseY: Int) {
         hovered = grid.slotAt(mouseX.toDouble(), mouseY.toDouble())
@@ -185,13 +190,13 @@ object TermSolver {
         g.pose().translate(grid.x, grid.y)
         g.pose().scale(grid.scale)
         g.roundedRect(-2, -2, grid.w + 2, grid.h + 2, Terminals.backgroundColor.rgba, radius)
-        // Melody: the lanes and the buttons as two plain blocks, with only the column marks, the moving pane and a lined up button on them.
+        // Melody: lanes + buttons as two plain blocks; only column marks, moving pane, lined-up button drawn on them.
         if (t.type == TerminalTypes.MELODY) {
             val lanes = (if ((t as? MelodyHandler)?.firstClick() == true) Terminals.melodyFirstBackground else Terminals.melodyBackground).rgba
             g.roundedRect(0, grid.step, 5 * grid.step - Terminals.gap, 4 * grid.step - Terminals.gap, lanes, radius)
             g.roundedRect(6 * grid.step, grid.step, 6 * grid.step + CELL, 4 * grid.step - Terminals.gap, lanes, radius)
         }
-        val primary = if (Terminals.researchNextPopOut && (t.ready || t.early)) TermSpeedAids.primaryFor(t, hovered) else -1
+        val primary = if (Terminals.researchNextPopOut && (t.ready || t.early)) TermSpeedAids.primaryFor(t) else -1
         if (t.ready || t.early) for (r in 0 until grid.rows) for (c in 0 until grid.cols) {
             val slot = (grid.top + r) * 9 + grid.left + c
             val look = t.look(slot) ?: continue
@@ -201,14 +206,13 @@ object TermSolver {
                 val rgba = if (primary >= 0 && slot != primary) TermSpeedAids.dimRgba(it.rgba) else it.rgba
                 g.roundedRect(x, y, x + CELL, y + CELL, rgba, radius)
             }
-            if (t is RubixHandler) TermSpeedAids.drawRubixAccent(g, look.kind, x.toFloat(), y.toFloat(), CELL.toFloat(), CELL.toFloat())
             if (t is MelodyHandler && slot == t.button) TermSpeedAids.drawMelodyApproachBar(g, t, x.toFloat(), y.toFloat(), CELL.toFloat(), CELL.toFloat())
             if (slot == hovered) TermSpeedAids.drawHoverOutline(g, x.toFloat(), y.toFloat(), CELL.toFloat(), CELL.toFloat())
             look.text?.let { g.centeredText(mc.font, it, x + CELL / 2, y + (CELL - mc.font.lineHeight) / 2 + 1, textColorRgba(t, look.kind)) }
         }
         if (t.ready || t.early) {
             TermSpeedAids.drawPathOverlay(
-                g, t, hovered,
+                g, t,
                 centerX = { s -> (s % 9 - grid.left) * grid.step + CELL / 2f },
                 centerY = { s -> (s / 9 - grid.top) * grid.step + CELL / 2f },
             )
@@ -218,7 +222,7 @@ object TermSolver {
         hoverClick(screen, mouseX, mouseY)
     }
 
-    /** Simulator's Hover Terms: the slot under the mouse is clicked as soon as it's the one to click. */
+    // Simulator Hover Terms: slot under mouse clicked as soon as it's the one to click.
     private fun hoverClick(screen: net.minecraft.client.gui.screens.Screen?, mouseX: Int, mouseY: Int) {
         if (!Terminals.hoverTerms || screen !is com.engineerclient.terminals.sim.TermSimGUI) return
         val t = TerminalUtils.currentTerm ?: return
@@ -233,7 +237,7 @@ object TermSolver {
 
     private val CHEST = net.minecraft.resources.Identifier.withDefaultNamespace("textures/gui/container/generic_54.png")
 
-    /** Open GUI Instantly's screen before Hypixel's window is in: [type]'s empty grid, or its empty chest. */
+    // Open GUI Instantly's screen before Hypixel's window arrives: type's empty grid or empty chest.
     fun drawBlank(g: GuiGraphicsExtractor, width: Int, height: Int, type: TerminalTypes) {
         if (Terminals.solverOn && Terminals.style == Terminals.Style.CUSTOM) {
             val melody = type == TerminalTypes.MELODY

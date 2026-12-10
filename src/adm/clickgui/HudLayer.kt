@@ -16,27 +16,80 @@ object HudLayer {
 
     private var editing by mutableStateOf(false)
     private var composed: UiHost? = null
+    private var activeTierFilter: Int? = null
+
+    var lastSlowestWidget: String = ""
+        private set
+    var lastSlowestWidgetNs: Long = 0L
+        private set
+
+    fun renderFiltered(graphics: GuiGraphicsExtractor, example: Boolean, mouseX: Int, mouseY: Int, staticPass: Boolean) {
+        renderFiltered(
+            graphics,
+            example,
+            mouseX,
+            mouseY,
+            if (staticPass) com.engineerclient.hud.EngineerHudCache.TIER_STATIC else com.engineerclient.hud.EngineerHudCache.TIER_FAST
+        )
+    }
+
+    fun renderFiltered(graphics: GuiGraphicsExtractor, example: Boolean, mouseX: Int, mouseY: Int, tier: Int) {
+        val prev = activeTierFilter
+        activeTierFilter = tier
+        lastSlowestWidget = ""
+        lastSlowestWidgetNs = 0L
+        try {
+            render(graphics, example, mouseX, mouseY)
+        } finally {
+            activeTierFilter = prev
+        }
+    }
 
     fun render(graphics: GuiGraphicsExtractor, example: Boolean, mouseX: Int, mouseY: Int) {
+        val filterTier = activeTierFilter
         val screenW = mc.window.guiScaledWidth
         val screenH = mc.window.guiScaledHeight
         if (screenW <= 0 || screenH <= 0) return
 
         val snapped = graphics.pushPixelSnap(0, 0, screenW, screenH)
         var needsCompose = false
+        val profActive = io.github.aeterna.prof.AeternaProfiler.active
+        val measureWidgets = filterTier != null || profActive
         val list = hudSettingsCache
         for (i in list.indices) {
+            if (filterTier != null && !com.engineerclient.hud.EngineerHudCache.shouldRenderHudInTier(i, filterTier)) {
+                continue
+            }
             val setting = list[i]
             val draw = setting.drawer
-            if (draw == null) { if (setting.isEnabled) needsCompose = true }
-            else if (setting.isEnabled) paint(graphics, setting.hud, draw, example, mouseX, mouseY)
+            if (draw == null) { if (setting.isEnabled && (filterTier == null || filterTier == com.engineerclient.hud.EngineerHudCache.TIER_FAST)) needsCompose = true }
+            else if (setting.isEnabled) {
+                val t0 = if (measureWidgets) System.nanoTime() else 0L
+                paint(graphics, setting.hud, draw, example, mouseX, mouseY)
+                if (t0 != 0L) {
+                    val dt = System.nanoTime() - t0
+                    if (profActive) io.github.aeterna.prof.AeternaProfiler.recordModuleNs(setting.module.javaClass, dt, false)
+                    if (dt > lastSlowestWidgetNs) {
+                        lastSlowestWidgetNs = dt
+                        lastSlowestWidget = setting.name
+                    }
+                }
+            }
         }
         if (snapped) graphics.pose().popMatrix()
 
         if (needsCompose) {
             editing = example
+            val t0 = if (filterTier != null) System.nanoTime() else 0L
             val host = composed ?: UiHost { ComposedHuds() }.also { composed = it }
             host.render(graphics, screenW, screenH, mouseX, mouseY)
+            if (t0 != 0L) {
+                val dt = System.nanoTime() - t0
+                if (dt > lastSlowestWidgetNs) {
+                    lastSlowestWidgetNs = dt
+                    lastSlowestWidget = "ComposeHuds"
+                }
+            }
         }
     }
 
@@ -56,7 +109,7 @@ object HudLayer {
         return null
     }
 
-    // Scaled about the box's centre and shifted back by the rounded half growth, each box snapped to device pixels, so a HUD lands on the same pixels the editor shows.
+    // Scale about centre, shift back by rounded half growth, snap each box to device px: HUD lands on same px editor shows.
     private fun paint(
         graphics: GuiGraphicsExtractor,
         hud: HudElement,
@@ -71,7 +124,7 @@ object HudLayer {
         val frameH = if (example) hud.scaledHeight else 0
         val left = hud.x
         val top = hud.y
-        val factor = hud.effectiveScale
+        val factor = hud.scale
         val boxX = left + ((factor - 1f) * boxW / 2f).roundToInt()
         val boxY = top + ((factor - 1f) * boxH / 2f).roundToInt()
 
@@ -120,9 +173,8 @@ object HudLayer {
         CompositionLocalProvider(LocalTextShadow provides true) {
             Box {
                 val inner = Box { setting.content(editing) }
-                val factor = hud.effectiveScale
-                inner.scale { factor }
-                    .offset({ ((factor - 1f) * inner.width / 2f).roundToInt() }, { ((factor - 1f) * inner.height / 2f).roundToInt() })
+                inner.scale { hud.scale }
+                    .offset({ ((hud.scale - 1f) * inner.width / 2f).roundToInt() }, { ((hud.scale - 1f) * inner.height / 2f).roundToInt() })
                 if (editing) {
                     val pointer = remember { InteractionSource() }
                     Canvas(size = { hud.scaledWidth to hud.scaledHeight }) {}

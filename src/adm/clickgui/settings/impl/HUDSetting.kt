@@ -34,14 +34,10 @@ class HUDSetting(
     val isEnabled: Boolean get() = module.enabled && value.enabled
     val hud get() = value
 
-    // Drawn straight from this when set, without composing [content].
+    // set -> drawn directly, [content] not composed.
     internal var drawer: (GuiGraphicsExtractor.(example: Boolean) -> Pair<Int, Int>)? = null
 
-    /**
-     * Event-driven state fingerprint for Retained HUD Caching ({@code EngineerHudCache}).
-     * When set, the Pepsi HUD cache only redraws when the returned hash changes
-     * (returning 0L when hidden/idle causes zero redraws).
-     */
+    // EngineerHudCache: redraw only on hash change; 0L when hidden/idle = no redraws.
     internal var stateHash: (() -> Long)? = null
 
     fun withStateHash(provider: () -> Long): HUDSetting {

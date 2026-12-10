@@ -7,11 +7,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/**
- * Performance, Record Performance: the frame's phases on the game thread (packets, tasks, ticks, then renderFrame's waits for an
- * image, extract, render, submit, present and the fps limiter). Each is a nanoTime when the monitor is on and a field read
- * when it isn't. All optional: a phase that doesn't match just isn't shown.
- */
+// Performance > Record Performance: game-thread frame phases (packets, tasks, ticks; renderFrame waits: image, extract, render, submit, present, fps limiter). nanoTime when monitor on, else field read. All optional: unmatched phase just not shown
 @Mixin(Minecraft.class)
 public class GamePerfMixin {
     @Inject(method = "runTick(Z)V", at = @At("HEAD"), require = 0, expect = 0)
@@ -48,10 +44,10 @@ public class GamePerfMixin {
     private void ec$perfExtractEnd(boolean advance, CallbackInfo ci) { PerfMonitor.end(PerfMonitor.EXTRACT); }
 
     @Inject(method = "renderFrame(Z)V", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/GameRenderer;render()V"), require = 0, expect = 0)
-    private void ec$perfRenderBegin(boolean advance, CallbackInfo ci) { PerfMonitor.begin(PerfMonitor.RENDER); PerfMonitor.gpuBegin(); }
+    private void ec$perfRenderBegin(boolean advance, CallbackInfo ci) { PerfMonitor.begin(PerfMonitor.RENDER); }
 
     @Inject(method = "renderFrame(Z)V", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/GameRenderer;render()V", shift = At.Shift.AFTER), require = 0, expect = 0)
-    private void ec$perfRenderEnd(boolean advance, CallbackInfo ci) { PerfMonitor.gpuEnd(); PerfMonitor.end(PerfMonitor.RENDER); }
+    private void ec$perfRenderEnd(boolean advance, CallbackInfo ci) { PerfMonitor.end(PerfMonitor.RENDER); }
 
     @Inject(method = "renderFrame(Z)V", at = @At(value = "INVOKE", target = "Lcom/mojang/renderpearl/api/commands/CommandEncoder;submit()V"), require = 0, expect = 0)
     private void ec$perfSubmitBegin(boolean advance, CallbackInfo ci) { PerfMonitor.begin(PerfMonitor.SUBMIT); }

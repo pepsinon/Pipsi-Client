@@ -19,12 +19,9 @@ import net.minecraft.client.input.KeyEvent
 import net.minecraft.client.input.MouseButtonEvent
 import net.minecraft.network.chat.Component
 import kotlin.math.cos
-import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sign
 
-/** ADM's grid HUD editor, for every HUD registered with ADM; opened wherever ADM opens its own. */
 class HudEditor(private val parent: Screen?) : Screen(Component.literal("HUD Editor")) {
 
     private var huds = listOf<HUDSetting>()
@@ -33,10 +30,12 @@ class HudEditor(private val parent: Screen?) : Screen(Component.literal("HUD Edi
     private var grabX = 0
     private var grabY = 0
     private var linking = false
-    /** HUDs right clicked off here: kept in the editor, in red, so a right click turns them back on. */
+    // Disabled via Backspace: kept in editor (red) so Backspace re-enables.
     private val offHere = LinkedHashSet<HUDSetting>()
     private var categoryIndex = 0
     private var swappedTime = System.currentTimeMillis()
+    private var panel: PhasePanel? = null
+    private var panelHud: HUDSetting? = null
 
     init {
         editorOpen = true
@@ -70,9 +69,13 @@ class HudEditor(private val parent: Screen?) : Screen(Component.literal("HUD Edi
         val x = event.x().toInt()
         val y = event.y().toInt()
         val hit = huds.lastOrNull { val h = it.hud; x in h.x..h.x + boxW(it) && y in h.y..h.y + boxH(it) }
-        if (event.button() == InputConstants.MOUSE_BUTTON_RIGHT) {
-            hit?.let(::toggle)
-            return true
+        val right = event.button() == InputConstants.MOUSE_BUTTON_RIGHT
+        val p = panel
+        when (PhasePanel.action(panelHud, p != null && p.contains(x, y), hit, right)) {
+            PhasePanel.Action.Panel -> { p?.click(x, y); return true }
+            PhasePanel.Action.Close -> { close(); return true }
+            PhasePanel.Action.Open -> { open(hit ?: return true); return true }
+            PhasePanel.Action.Pass -> { close(); if (right) return true }
         }
         val from = selected
         if (linking && from != null) {
@@ -99,7 +102,6 @@ class HudEditor(private val parent: Screen?) : Screen(Component.literal("HUD Edi
         return true
     }
 
-    /** Pulls [hud] onto the nearest edge of another HUD within the snap distance, on each axis. */
     private fun snap(hud: HudElement) {
         val reach = com.adm.features.impl.render.ClickGUIModule.hudSnap
         if (reach <= 0) return
@@ -128,6 +130,11 @@ class HudEditor(private val parent: Screen?) : Screen(Component.literal("HUD Edi
         val ctrl = event.modifiers() and InputConstants.MOD_CONTROL != 0
         val shift = event.modifiers() and InputConstants.MOD_SHIFT != 0
         val key = event.key()
+        if (key == InputConstants.KEY_ESCAPE && panel != null) {
+            close()
+            return true
+        }
+        if (PhasePanel.closesOn(key, ctrl)) close()
         when {
             key == InputConstants.KEY_R && ctrl && shift -> {
                 huds.forEach(CoreHuds::reset)
@@ -156,6 +163,7 @@ class HudEditor(private val parent: Screen?) : Screen(Component.literal("HUD Edi
         val w = minecraft.window.guiScaledWidth
         val h = minecraft.window.guiScaledHeight
         when {
+            key == InputConstants.KEY_BACKSPACE -> toggle(setting)
             key == InputConstants.KEY_R -> CoreHuds.reset(setting)
             key == InputConstants.KEY_L -> if (hud.link != null) hud.unlink() else linking = !linking
             key == InputConstants.KEY_H && ctrl -> hud.x = (w - hud.scaledWidth) / 2
@@ -179,14 +187,32 @@ class HudEditor(private val parent: Screen?) : Screen(Component.literal("HUD Edi
     private fun boxW(s: HUDSetting) = maxOf(s.hud.scaledWidth, if (shown(s)) 0 else MIN_OFF_W)
     private fun boxH(s: HUDSetting) = maxOf(s.hud.scaledHeight, if (shown(s)) 0 else MIN_OFF_H)
 
-    /** On or off in the config: the HUD's own switch, or its module's for a HUD without one. */
     private fun toggle(s: HUDSetting) {
         val toggleable = runCatching { HUDSetting::class.java.getDeclaredField("toggleable").apply { isAccessible = true }.getBoolean(s) }.getOrDefault(true)
         if (toggleable) s.hud.enabled = !s.hud.enabled else s.module.toggle()
         offHere += huds.filter { !shown(it) }
     }
 
-    // ADM's grid runs out from the screen's centre.
+    private fun open(s: HUDSetting) {
+        selected = s
+        linking = false
+        val hud = s.hud
+        panel = PhasePanel(font::width, { hud.phases }, { hud.phases = it })
+        panelHud = s
+        follow()
+    }
+
+    private fun follow() {
+        val s = panelHud ?: return
+        panel?.place(s.hud.x, s.hud.y, boxW(s), minecraft.window.guiScaledWidth, minecraft.window.guiScaledHeight)
+    }
+
+    private fun close() {
+        panel = null
+        panelHud = null
+    }
+
+    // ADM grid originates at screen centre.
     private fun snap(pos: Int, center: Int) = center + ((pos - center).toFloat() / GRID).roundToInt() * GRID
 
     private fun scale(hud: HudElement, amount: Float) {
@@ -210,7 +236,7 @@ class HudEditor(private val parent: Screen?) : Screen(Component.literal("HUD Edi
 
         drawCrosshair(graphics, width / 2, height / 2)
 
-        val longest = longestInfo
+        val longest = INFO.maxOf { font.width(it) }
         for (i in INFO.indices) {
             val y = height - (font.lineHeight + 1) * (INFO.size - i)
             graphics.text(font, INFO[i], 1, y, WHITE, true)
@@ -238,6 +264,16 @@ class HudEditor(private val parent: Screen?) : Screen(Component.literal("HUD Edi
 
         HudLayer.render(graphics, true, mouseX, mouseY)
 
+        for (s in huds) {
+            if (s.hud.phases == HudPhaseRules.ALWAYS) continue
+            val h = s.hud
+            val r = h.x + boxW(s)
+            graphics.fill(r - MARK, h.y, r, h.y + MARK, MARK_COLOR)
+        }
+
+        follow()
+        panel?.draw(graphics, font)
+
         if (linking) selected?.let {
             val text = "Click a HUD to link ${it.name} to"
             graphics.text(font, text, (width - font.width(text)) / 2, 6, LINK_COLOR, true)
@@ -257,7 +293,7 @@ class HudEditor(private val parent: Screen?) : Screen(Component.literal("HUD Edi
         }
     }
 
-    // On the grid's centre lines, which sit half a pixel back.
+    // Grid centre lines sit half a px back.
     private fun drawCrosshair(g: GuiGraphicsExtractor, cx: Int, cy: Int) {
         val pose = g.pose()
         pose.pushMatrix()
@@ -269,10 +305,10 @@ class HudEditor(private val parent: Screen?) : Screen(Component.literal("HUD Edi
     }
 
     private fun drawLink(g: GuiGraphicsExtractor, x0: Int, y0: Int, x1: Int, y1: Int) {
-        val steps = kotlin.math.max(kotlin.math.abs(x1 - x0), kotlin.math.abs(y1 - y0)) / 3
+        val steps = maxOf(kotlin.math.abs(x1 - x0), kotlin.math.abs(y1 - y0)) / 3
         for (i in 0..steps) {
-            val px = x0 + (x1 - x0) * i / kotlin.math.max(steps, 1)
-            val py = y0 + (y1 - y0) * i / kotlin.math.max(steps, 1)
+            val px = x0 + (x1 - x0) * i / maxOf(steps, 1)
+            val py = y0 + (y1 - y0) * i / maxOf(steps, 1)
             g.fill(px, py, px + 1, py + 1, LINK_COLOR)
         }
     }
@@ -295,7 +331,7 @@ class HudEditor(private val parent: Screen?) : Screen(Component.literal("HUD Edi
     companion object {
         @Volatile
         private var editorOpen = false
-        // Read by HUDSetting.isEnabled while ADM composes its HUDs, so a category switch recomposes them.
+        // Read by HUDSetting.isEnabled during ADM HUD composition -> category switch recomposes.
         private var filter by mutableStateOf<Category?>(null)
 
         @JvmStatic
@@ -321,17 +357,18 @@ class HudEditor(private val parent: Screen?) : Screen(Component.literal("HUD Edi
         private const val MIN_OFF_H = 12
         private const val WHITE = -1
         private const val MARGIN = 2
+        private const val MARK = 3
+        private const val MARK_COLOR = 0xFFFFAA00.toInt()
         private const val MOVE_STEP = 2
         private const val SCALE_STEP = 0.02f
         private const val KEY_SCALE_STEP = 0.1f
         private const val DISPLAY_TIME = 1250
 
-        private val KEYS = arrayOf("t + ctrl", "r", "r + ctrl + shift", "g + ctrl", "s", "h + ctrl", "v + ctrl", "tab", "l", "right click", "scroll / + -")
+        private val KEYS = arrayOf("t + ctrl", "r", "r + ctrl + shift", "g + ctrl", "s", "h + ctrl", "v + ctrl", "tab", "l", "backspace", "right click", "scroll / + -")
         private val INFO = arrayOf(
             "toggle category", "reset component", "reset all editable components", "toggle grid",
             "snap to closest grid", "center selected horizontally", "center selected vertically",
-            "cycle selected component", "link / unlink selected", "turn component on / off", "scale selected component",
+            "cycle selected component", "link / unlink selected", "turn component on / off", "show during phases", "scale selected component",
         )
-        private val longestInfo by lazy { INFO.maxOf { Minecraft.getInstance().font.width(it) } }
     }
 }

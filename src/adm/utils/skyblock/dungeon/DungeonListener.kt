@@ -38,8 +38,10 @@ object DungeonListener {
     private var bossRoomCounted = false
     var roomTotal = 0
         private set
+    var leapedAt = 0L
+        private set
 
-    // the blood room and the room counted on entering boss score from the start, until the tab has them
+    // Blood + boss-entry room count for score from start, until tab has them.
     val scoreRooms: Int
         get() = dungeonStats.completedRooms + (if (dungeonStats.bloodDone) 0 else 1) + (if (bossRoomCounted) 0 else 1)
     var dungeonStats = DungeonStats()
@@ -85,6 +87,7 @@ object DungeonListener {
             clearedTick = -100
             bossRoomCounted = false
             roomTotal = 0
+            leapedAt = 0L
             leapTeammates = emptyList()
             dungeonTeammates.clear()
             puzzles.clear()
@@ -103,35 +106,41 @@ object DungeonListener {
         onReceive<ClientboundPlayerInfoUpdatePacket> {
             if (!DungeonUtils.inDungeons) return@onReceive
             val tabListEntries = entries().mapNotNull { it.displayName?.string }.ifEmpty { return@onReceive }
-            updateDungeonTeammates(tabListEntries)
-            val rooms = dungeonStats.completedRooms
-            updateDungeonStats(tabListEntries)
-            if (dungeonStats.completedRooms != rooms) roomsChanged(dungeonStats.completedRooms > rooms)
-            getDungeonPuzzles(tabListEntries)
-            DungeonUtils.updateScore()
+            mc.execute {
+                if (!DungeonUtils.inDungeons) return@execute
+                updateDungeonTeammates(tabListEntries)
+                val rooms = dungeonStats.completedRooms
+                updateDungeonStats(tabListEntries)
+                if (dungeonStats.completedRooms != rooms) roomsChanged(dungeonStats.completedRooms > rooms)
+                getDungeonPuzzles(tabListEntries)
+                DungeonUtils.updateScore()
+            }
         }
 
         onReceive<ClientboundSetPlayerTeamPacket> {
             val text = parameters.getOrNull()?.let { it.playerPrefix.string.plus(it.playerSuffix.string).noControlCodes } ?: return@onReceive
-
-            if (floor == null && text.contains("The Catacombs (")) floorRegex.find(text)?.groupValues?.get(1)?.let {
-                scope.launch(Dispatchers.IO) { paul = hasBonusPaulScore() }
-                val detectedFloor = Floor.valueOf(it)
-                floor = detectedFloor
-                FloorEnterEvent(detectedFloor).postAndCatch()
-            }
-            if (!DungeonUtils.inDungeons) return@onReceive
-
-            if (text.startsWith("Cleared: ")) clearedRegex.find(text)?.groupValues?.get(1)?.toIntOrNull()?.let {
-                if (dungeonStats.percentCleared != it) {
-                    dungeonStats.percentCleared = it
-                    clearedTick = ServerUtils.serverTicks
-                    updateRoomTotal()
+            // Only these lines do anything below; skip the main-thread hop for the rest.
+            if (!text.contains("The Catacombs (") && !text.startsWith("Cleared: ") && !text.startsWith(" Time: ")) return@onReceive
+            mc.execute {
+                if (floor == null && text.contains("The Catacombs (")) floorRegex.find(text)?.groupValues?.get(1)?.let {
+                    scope.launch(Dispatchers.IO) { paul = hasBonusPaulScore() }
+                    val detectedFloor = Floor.valueOf(it)
+                    floor = detectedFloor
+                    FloorEnterEvent(detectedFloor).postAndCatch()
                 }
-                DungeonUtils.updateScore()
-            }
+                if (!DungeonUtils.inDungeons) return@execute
 
-            if (text.startsWith(" Time: ")) dungeonStats.elapsedTime = timeRegex.find(text)?.groupValues?.get(1) ?: dungeonStats.elapsedTime
+                if (text.startsWith("Cleared: ")) clearedRegex.find(text)?.groupValues?.get(1)?.toIntOrNull()?.let {
+                    if (dungeonStats.percentCleared != it) {
+                        dungeonStats.percentCleared = it
+                        clearedTick = ServerUtils.serverTicks
+                        updateRoomTotal()
+                    }
+                    DungeonUtils.updateScore()
+                }
+
+                if (text.startsWith(" Time: ")) dungeonStats.elapsedTime = timeRegex.find(text)?.groupValues?.get(1) ?: dungeonStats.elapsedTime
+            }
         }
 
         onReceive<ClientboundTabListPacket> {
@@ -145,6 +154,10 @@ object DungeonListener {
         on<MessageEvent.Chat> {
             if (!DungeonUtils.inDungeons) return@on
             if (message.startsWith("[BOSS] The Watcher: You have proven yourself") && expectingBloodRegex.matches(message) && watcherTick < 0) watcherTick = ServerUtils.serverTicks
+            if (message.startsWith("You have teleported to ")) leapedRegex.find(message)?.let {
+                leapedAt = System.currentTimeMillis()
+                LeapMenu.leaped(it.groupValues[1])
+            }
             if (message.contains(" opened a ")) doorOpenRegex.find(message)?.let { dungeonStats.doorOpener = it.groupValues[1] }
             if (message.contains(" and became a ghost")) deathRegex.find(message)?.let { match ->
                 dungeonTeammates.find { teammate ->
@@ -152,7 +165,7 @@ object DungeonListener {
                 }?.let { it.deaths++ }
             }
             if (!dungeonStats.mimicKilled && DungeonUtils.isFloor(6, 7) && message.contains(MIMIC_CHARMED)) mimicFound()
-            // A Charm kill sends only its CHARM line, not "A Prince falls".
+            // Charm kill sends only CHARM line, no "A Prince falls".
             if (!dungeonStats.princeKilled && DungeonUtils.inClear && (message == PRINCE_FALLS || message.contains(PRINCE_CHARMED))) princeFound()
 
             if (!message.startsWith("Party > ")) return@on
@@ -175,7 +188,7 @@ object DungeonListener {
             DungeonUtils.updateScore()
         }
 
-        // The Mimic dies as a baby zombie; its death event counts for the score whether or not the Mimic module is on.
+        // Mimic dies as baby zombie; death counts for score regardless of Mimic module.
         on<EntityEvent.Event> {
             if (id != 3.toByte() || dungeonStats.mimicKilled || !DungeonUtils.isFloor(6, 7) || !DungeonUtils.inClear) return@on
             if ((entity as? Zombie)?.isBaby == true) mimicFound()
@@ -204,7 +217,7 @@ object DungeonListener {
         Mimic.announcePrince()
     }
 
-    // the tab counts the blood room 61-110 server ticks after the Watcher's line, and it and the boss room within 20 ticks of entering boss
+    // Tab counts blood room 61-110 server t after Watcher line; blood+boss room within 20t of boss entry.
     private const val BLOOD_WAIT = 60
     private const val BOSS_ROOM_WAIT = 40
 
@@ -219,7 +232,7 @@ object DungeonListener {
         updateRoomTotal()
     }
 
-    // the sidebar's Cleared % and the tab's Completed Rooms can update a second apart; only a pair from the same tick gives the total
+    // Sidebar Cleared % vs tab Completed Rooms can update ~1s apart; only same-tick pair gives total.
     private fun updateRoomTotal() {
         val done = dungeonStats.completedRooms
         val cleared = dungeonStats.percentCleared
@@ -281,6 +294,7 @@ object DungeonListener {
 
     private val puzzleRegex = Regex("^ (\\w+(?: \\w+)*|\\?\\?\\?): \\[([✖✔✦])] ?(?:\\((\\w+)\\))?$")
     private val expectingBloodRegex = Regex("^\\[BOSS] The Watcher: You have proven yourself. You may pass.")
+    private val leapedRegex = Regex("^You have teleported to (\\w{1,16})!$")
     private val doorOpenRegex = Regex("^(?:\\[\\w+] )?(\\w+) opened a (?:WITHER|Blood) door!")
     private val secretPercentRegex = Regex("^ Secrets Found: ([\\d.]+)%$")
     private val deathRegex = Regex("☠ (\\w{1,16}) .* and became a ghost\\.")

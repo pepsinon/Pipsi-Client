@@ -8,12 +8,8 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/**
- * Sodium putting a visible section (its section coordinates) on a render list, from its section tree or, with no tree to
- * go by, straight from the sections in view (FallbackVisibleChunkCollector hands each one here): a section Chunk Culling
- * ({@link ChunkCulling}) leaves out isn't listed, so nothing of it is drawn. It stays in Sodium's tree: still built,
- * updated and counted as visible for everything else.
- */
+// Sodium render-list add (from section tree, or FallbackVisibleChunkCollector w/o tree). ChunkCulling-culled section not listed ->
+// not drawn, but stays in Sodium's tree: still built, updated, counted visible.
 @Pseudo
 @Mixin(targets = "net.caffeinemc.mods.sodium.client.render.chunk.lists.VisibleChunkCollector", remap = false)
 public class ChunkCullingCollectorMixin {

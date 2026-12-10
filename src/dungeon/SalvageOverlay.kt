@@ -4,6 +4,7 @@ import com.adm.clickgui.settings.RenderableSetting.Companion.withDependency
 import com.adm.clickgui.settings.impl.BooleanSetting
 import com.adm.clickgui.settings.impl.ColorSetting
 import com.adm.events.GuiEvent
+import com.adm.events.ScreenCloseEvent
 import com.adm.events.core.on
 import com.adm.features.Category
 import com.adm.features.Module
@@ -44,7 +45,7 @@ object SalvageOverlay : Module(
     private class Decision(val data: CustomData?, val name: Component, val boost: Int, val junk: Boolean)
     private val decisions = IdentityHashMap<ItemStack, Decision>()
 
-    // Boost is MIN_VALUE when the stack isn't highlighted; kept until the stack's data or name component changes.
+    // boost MIN_VALUE = not highlighted; cached until stack's CUSTOM_DATA or name component instance changes
     private fun decisionOf(stack: ItemStack): Decision {
         val data = stack.get(DataComponents.CUSTOM_DATA)
         val name = stack.hoverName
@@ -75,6 +76,9 @@ object SalvageOverlay : Module(
     }
 
     init {
+        // Cache only lives while a screen is open: old stacks and the screen aren't held after.
+        on<ScreenCloseEvent> { decisions.clear(); menuScreen = null }
+
         on<GuiEvent.RenderSlot> {
             if (!LocationUtils.isInSkyblock) return@on
             val stack = slot.item.takeUnless { it.isEmpty } ?: return@on

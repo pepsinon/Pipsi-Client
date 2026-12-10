@@ -15,10 +15,7 @@ import net.minecraft.client.gui.GuiGraphicsExtractor
 import kotlin.math.ceil
 import kotlin.math.floor
 
-/**
- * Clear Info's Map Info HUD: secrets found, still needed for 300 and total, the unknown secrets and the score,
- * then the missing bonus (deaths, Mimic, Prince, bats, crypts); one line when it fits under the map, else two.
- */
+// Clear Info Map Info HUD: secrets found/needed for 300/total, unknown secrets, score, missing bonus (deaths, Mimic, Prince, bats, crypts); 1 line under map if fits else 2.
 object LcmMapInfo {
 
     private val EXAMPLE = listOf("§b10§7-§e49§7-§c55     §a300", "§7D: §c1  §7M: §c✖  §7P: §c✖  §7B: §c✖  §c0§7/§a5")
@@ -26,13 +23,13 @@ object LcmMapInfo {
 
     private var failed = false
 
-    // The numbers the text is made of; it is rebuilt only when one changes.
+    // Text rebuilt only when one changes.
     private val state = IntArray(STATE_SIZE)
     private val built = IntArray(STATE_SIZE) { Int.MIN_VALUE }
     private var lines: List<String> = emptyList()
     private var size = NONE
 
-    private fun shown() = DungeonUtils.inDungeons && !(ClearInfo.disableInBoss && DungeonUtils.inBoss)
+    private fun shown() = DungeonUtils.inDungeons
 
     val hash = EngineerHudCache.oncePerTick {
         if (!shown()) 0L
@@ -62,7 +59,7 @@ object LcmMapInfo {
         }
     }
 
-    // The HUD is placed by its left edge, so it is as wide as the map and each line is centred on the map's middle.
+    // Placed by left edge -> map-wide, lines centred on map middle.
     private fun draw(g: GuiGraphicsExtractor, text: List<String>, gap: Int, width: Int): Pair<Int, Int> {
         val step = mc.font.lineHeight + gap
         for (i in text.indices) g.centeredText(mc.font, text[i], width / 2, i * step, -1)
@@ -139,7 +136,6 @@ object LcmMapInfo {
         return n
     }
 
-    // Secrets in every room the map can already name.
     private fun knownRoomSecrets(): Int {
         val rooms = DungeonScan.rooms
         var sum = 0
@@ -160,7 +156,7 @@ object LcmMapInfo {
         else -> 1f
     }
 
-    // A Prince may be left until every main-grid room but blood is open and none of them is a Prince room.
+    // Prince possible until all main-grid rooms but blood open and none is a Prince room.
     private fun princeLeft(floorNumber: Int): Boolean {
         val rooms = DungeonScan.rooms
         for (i in 0 until rooms.size) {

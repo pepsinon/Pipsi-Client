@@ -24,14 +24,8 @@ import org.joml.Matrix3fc;
 import org.joml.Matrix4f;
 import org.jspecify.annotations.Nullable;
 
-/**
- * GPU-retained batch manager for static nametags and Skyblock holograms.
- *
- * <p>Glyph and background quads are shifted to capture-anchor local space and uploaded once to
- * device-local VRAM via {@link GpuRetainedPool}. Each frame, visible holograms are drawn directly
- * in {@code PreparedFrame} using a per-hologram billboard {@code DynamicTransforms} matrix,
- * eliminating per-frame CPU {@code VertexReplay.replayTransformed} loops and staging uploads.
- */
+// Static nametags/holograms: quads in capture-anchor-local space uploaded once via GpuRetainedPool; drawn per frame in PreparedFrame
+// w/ per-hologram billboard DynamicTransforms (replaces per-frame VertexReplay.replayTransformed + staging uploads).
 public final class HologramGpuBatchManager {
    private static final int SLAB_CAPACITY = 262144;
    private static final List<HologramMesh> ALL_MESHES = new ArrayList<>(256);
@@ -80,6 +74,11 @@ public final class HologramGpuBatchManager {
       ACTIVE_SLABS_BY_STRIDE.clear();
       FRAME_DRAWS.clear();
       PASS_QUEUE.clear();
+      POOL_ITEMS.clear();
+      SLICE_POOL.clear();
+      activePoolIndex = 0;
+      activeSlicePoolIndex = 0;
+      activeLevel = null;
       framePhaseMask = 0;
       preparedThisFrame = false;
    }
@@ -137,10 +136,6 @@ public final class HologramGpuBatchManager {
       return fresh;
    }
 
-   /**
-    * Uploads a static hologram's captured parts into shared stride-keyed GPU vertex slabs in
-    * anchor-local space. Returns {@code null} if any part has an unsupported vertex layout.
-    */
    public static @Nullable HologramMesh uploadMesh(
       List<PartSource> parts, float anchorX, float anchorY, float anchorZ, boolean useOit
    ) {
@@ -264,6 +259,11 @@ public final class HologramGpuBatchManager {
       if (FRAME_DRAWS.size() > 1) {
          FRAME_DRAWS.sort(BACK_TO_FRONT);
       }
+      for (int i = 0, n = FRAME_DRAWS.size(); i < n; i++) {
+         for (MeshSlice slice : FRAME_DRAWS.get(i).mesh.slices) {
+            GpuTextures.resolve(slice.access);
+         }
+      }
    }
 
    public static boolean hasPhase(GpuPassPhase phase) {
@@ -275,15 +275,13 @@ public final class HologramGpuBatchManager {
          return;
       }
       if (!preparedThisFrame) {
-         prepareFrame();
+         return;
       }
 
       Matrix4f baseMv = RenderSystem.getModelViewStack();
 
-      // Draw in two passes matching vanilla TextFeatureRenderer: all background quads first (slice 0
-      // when >1 slice), then all glyph quads (slices 1..N). Within each pass, group by
-      // (pipeline, renderType, slab) so redundant pipeline/texture/vertex-buffer binds drop sharply
-      // while preserving back-to-front drawOrder within each group.
+      // Vanilla TextFeatureRenderer order: all backgrounds (slice 0 if >1 slice), then glyphs (1..N). Group by
+      // (pipeline, renderType, slab) to cut binds; back-to-front drawOrder kept within group.
       flushGroupedPass(phase, oitStage, pass, passState, baseMv, true);
       flushGroupedPass(phase, oitStage, pass, passState, baseMv, false);
    }
@@ -367,7 +365,9 @@ public final class HologramGpuBatchManager {
    ) {
       RenderTypePrepareAccess access = slice.access;
       passState.bindPipeline(pass, compiled);
-      passState.bindTextures(pass, slice.renderType, access);
+      if (!passState.bindTextures(pass, slice.renderType, access)) {
+         return;
+      }
 
       GpuBufferSlice dynamicSlice;
       if (slice.usesDefaultDynamic) {

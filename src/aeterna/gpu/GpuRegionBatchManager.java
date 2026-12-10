@@ -25,11 +25,7 @@ import net.minecraft.world.level.Level;
 import org.joml.Matrix4f;
 import org.jspecify.annotations.Nullable;
 
-/**
- * Manages GPU-retained {@code 16x16x16} spatial region batches keyed by {@link SectionPos#asLong}.
- * Static entity and skull geometry lives relative to each cell's integer origin so camera
- * motion never triggers vertex mutations or re-uploads.
- */
+// GPU-retained 16³ region batches keyed by SectionPos.asLong; geometry relative to cell int origin -> camera motion never re-uploads
 public final class GpuRegionBatchManager {
    private static final int MAX_CELL_BUILDS_PER_FRAME = 4;
    private static final int MAX_UPLOAD_BYTES_PER_FRAME = 1024 * 1024;
@@ -55,13 +51,8 @@ public final class GpuRegionBatchManager {
    private static int frameTransformId = 1;
    private static int nextBuildId = 1;
    private static boolean preparedThisFrame;
-   /**
-    * Exact {@code SubmitNodeStorage} instance owned by {@code LevelRenderer}. Off-screen
-    * Picture-in-Picture passes (e.g. ImmediatelyFast's sign/map atlases) run inside
-    * {@code LevelRenderer.render()} with a temporary {@code SubmitNodeStorage}; scoping GPU pass
-    * ownership by storage identity prevents world batches from hijacking or executing into those
-    * off-screen atlases.
-    */
+   // = LevelRenderer's SubmitNodeStorage. Off-screen PiP passes (e.g. ImmediatelyFast sign/map atlases) run inside
+   // LevelRenderer.render() with temp storage; scoping by identity keeps world batches out of them
    private static @Nullable Object activeLevelStorage;
    private static boolean preparingLevelFrame;
    private static double camX;
@@ -98,7 +89,10 @@ public final class GpuRegionBatchManager {
       }
       ACTIVE_CELLS.clear();
       VISIBLE_CELLS.clear();
+      POOL_SOLID_DRAWS.clear();
+      activeSolidPoolIndex = 0;
       framePhaseMask = 0;
+      activeLevel = null;
       activeLevelStorage = null;
       preparingLevelFrame = false;
    }
@@ -114,11 +108,7 @@ public final class GpuRegionBatchManager {
       return storage != null && storage == activeLevelStorage;
    }
 
-   /**
-    * Marks whether {@code FeatureRenderDispatcher.prepareFrameWithContext} is currently preparing
-    * the active level {@code SubmitNodeStorage}, returning the previous flag so nested off-screen
-    * prepares can restore state safely in {@code finally}.
-    */
+   // returns prev flag: nested off-screen prepares restore it in finally
    public static boolean setPreparingLevelFrame(boolean preparing) {
       boolean previous = preparingLevelFrame;
       preparingLevelFrame = preparing;
@@ -195,15 +185,11 @@ public final class GpuRegionBatchManager {
    }
 
    public static void markCellVisible(RegionCell cell) {
-      if (cell.gpuBuffer != null || cell.dirty) {
+      if (cell.gpuAlloc != null || cell.dirty) {
          VISIBLE_CELLS.add(cell);
       }
    }
 
-   /**
-    * Uploads a bounded budget of dirty visible cells and requests sequential index buffer capacity
-    * before the frame's {@link RenderPass} starts.
-    */
    public static void prepareFrame() {
       if (preparedThisFrame || !Aeterna.enabled || !Aeterna.gpuRetained || VISIBLE_CELLS.isEmpty()) {
          return;
@@ -218,8 +204,11 @@ public final class GpuRegionBatchManager {
             uploadedBytes += cell.rebuildGpu();
             builds++;
          }
-         if (cell.gpuBuffer != null) {
+         if (cell.gpuAlloc != null) {
             framePhaseMask |= cell.phaseMask;
+            for (CompiledBucket bucket : cell.buckets) {
+               GpuTextures.resolve(bucket.access);
+            }
             for (int t = 0; t < MAX_INDEX_BY_TOPOLOGY.length; t++) {
                if (cell.maxIndexByTopology[t] > MAX_INDEX_BY_TOPOLOGY[t]) {
                   MAX_INDEX_BY_TOPOLOGY[t] = cell.maxIndexByTopology[t];
@@ -232,7 +221,9 @@ public final class GpuRegionBatchManager {
       for (int t = 0; t < topologies.length; t++) {
          int needed = MAX_INDEX_BY_TOPOLOGY[t];
          if (needed > 0) {
-            RenderSystem.getSequentialBuffer(topologies[t]).requestIndexCount(needed);
+            AutoStorageIndexBuffer seqIdx = RenderSystem.getSequentialBuffer(topologies[t]);
+            seqIdx.requestIndexCount(needed);
+            seqIdx.resizeToRequestedIndexCount();
          }
       }
    }
@@ -268,7 +259,7 @@ public final class GpuRegionBatchManager {
          activeSolidPoolIndex = 0;
          for (int i = 0, n = VISIBLE_CELLS.size(); i < n; i++) {
             RegionCell cell = VISIBLE_CELLS.get(i);
-            if ((cell.phaseMask & phaseBit) == 0 || cell.gpuBuffer == null || cell.gpuBuffer.isClosed()) {
+            if ((cell.phaseMask & phaseBit) == 0 || !cell.hasUploadedGpu()) {
                continue;
             }
             int start = cell.phaseStart[phaseOrdinal];
@@ -298,6 +289,30 @@ public final class GpuRegionBatchManager {
          if (SOLID_DRAW_QUEUE.size() > 1) {
             SOLID_DRAW_QUEUE.sort(SOLID_DRAW_ORDER);
          }
+         DynamicTransformBatcher.begin();
+         for (int q = 0, qn = SOLID_DRAW_QUEUE.size(); q < qn; q++) {
+            SolidDrawItem item = SOLID_DRAW_QUEUE.get(q);
+            RegionCell cell = item.cell;
+            if (item.bucket.usesDefaultDynamic
+               && cell.frameDefaultBatchSlot < 0
+               && (cell.frameDefaultSlice == null || cell.frameDefaultSliceFrame != frameTransformId)) {
+               float tx = (float)(cell.originX - camX);
+               float ty = (float)(cell.originY - camY);
+               float tz = (float)(cell.originZ - camZ);
+               cell.frameDefaultMatrix.set(baseMv).translate(tx, ty, tz);
+               cell.frameDefaultBatchSlot = DynamicTransformBatcher.add(cell.frameDefaultMatrix);
+               cell.frameDefaultSliceFrame = frameTransformId;
+               cell.frameDefaultSlice = null;
+            }
+         }
+         GpuBufferSlice[] batchedCellSlices = DynamicTransformBatcher.upload();
+         for (int q = 0, qn = SOLID_DRAW_QUEUE.size(); q < qn; q++) {
+            RegionCell cell = SOLID_DRAW_QUEUE.get(q).cell;
+            if (cell.frameDefaultBatchSlot >= 0) {
+               cell.frameDefaultSlice = batchedCellSlices[cell.frameDefaultBatchSlot];
+               cell.frameDefaultBatchSlot = -1;
+            }
+         }
          for (int q = 0, qn = SOLID_DRAW_QUEUE.size(); q < qn; q++) {
             SolidDrawItem item = SOLID_DRAW_QUEUE.get(q);
             RegionCell cell = item.cell;
@@ -305,7 +320,9 @@ public final class GpuRegionBatchManager {
             RenderTypePrepareAccess access = bucket.access;
             CompiledRenderPipeline compiledPipeline = item.pipeline;
             passState.bindPipeline(pass, compiledPipeline);
-            passState.bindTextures(pass, bucket.renderType, access);
+            if (!passState.bindTextures(pass, bucket.renderType, access)) {
+               continue;
+            }
 
             float tx = (float)(cell.originX - camX);
             float ty = (float)(cell.originY - camY);
@@ -327,7 +344,7 @@ public final class GpuRegionBatchManager {
             AutoStorageIndexBuffer seqIdx = RenderSystem.getSequentialBuffer(bucket.topology);
             if (!cell.hasAnyCulledResident()) {
                passState.bindIndexBuffer(pass, seqIdx.getBuffer(bucket.totalIndexCount), seqIdx.type());
-               passState.bindVertexBuffer(pass, bucket.wholeSlice != null ? bucket.wholeSlice : cell.gpuBuffer.slice(bucket.byteOffset, bucket.byteLength));
+               passState.bindVertexBuffer(pass, bucket.wholeSlice != null ? bucket.wholeSlice : cell.gpuAlloc.slice(bucket.byteOffset, bucket.byteLength));
                pass.drawIndexed(bucket.totalIndexCount, 1, 0, 0, 0);
                retainedDraws++;
             } else {
@@ -349,7 +366,7 @@ public final class GpuRegionBatchManager {
                      sj++;
                   }
                   passState.bindIndexBuffer(pass, seqIdx.getBuffer(runIndices), seqIdx.type());
-                  passState.bindVertexBuffer(pass, cell.gpuBuffer.slice(runStartByte, runBytes));
+                  passState.bindVertexBuffer(pass, cell.gpuAlloc.slice(runStartByte, runBytes));
                   pass.drawIndexed(runIndices, 1, 0, 0, 0);
                   retainedDraws++;
                   si = sj;
@@ -362,7 +379,7 @@ public final class GpuRegionBatchManager {
 
       for (int i = 0, n = VISIBLE_CELLS.size(); i < n; i++) {
          RegionCell cell = VISIBLE_CELLS.get(i);
-         if ((cell.phaseMask & phaseBit) == 0 || cell.gpuBuffer == null || cell.gpuBuffer.isClosed()) {
+         if ((cell.phaseMask & phaseBit) == 0 || !cell.hasUploadedGpu()) {
             continue;
          }
          int start = cell.phaseStart[phaseOrdinal];
@@ -404,12 +421,14 @@ public final class GpuRegionBatchManager {
                dynamicSlice = access.aeterna$writeDynamicTransforms(SCRATCH_MV);
             }
             passState.bindDynamicTransforms(pass, dynamicSlice);
-            passState.bindTextures(pass, bucket.renderType, access);
+            if (!passState.bindTextures(pass, bucket.renderType, access)) {
+               continue;
+            }
 
             AutoStorageIndexBuffer seqIdx = RenderSystem.getSequentialBuffer(bucket.topology);
             if (!cellPartialCull) {
                passState.bindIndexBuffer(pass, seqIdx.getBuffer(bucket.totalIndexCount), seqIdx.type());
-               passState.bindVertexBuffer(pass, bucket.wholeSlice != null ? bucket.wholeSlice : cell.gpuBuffer.slice(bucket.byteOffset, bucket.byteLength));
+               passState.bindVertexBuffer(pass, bucket.wholeSlice != null ? bucket.wholeSlice : cell.gpuAlloc.slice(bucket.byteOffset, bucket.byteLength));
                pass.drawIndexed(bucket.totalIndexCount, 1, 0, 0, 0);
                retainedDraws++;
             } else {
@@ -431,7 +450,7 @@ public final class GpuRegionBatchManager {
                      sj++;
                   }
                   passState.bindIndexBuffer(pass, seqIdx.getBuffer(runIndices), seqIdx.type());
-                  passState.bindVertexBuffer(pass, cell.gpuBuffer.slice(runStartByte, runBytes));
+                  passState.bindVertexBuffer(pass, cell.gpuAlloc.slice(runStartByte, runBytes));
                   pass.drawIndexed(runIndices, 1, 0, 0, 0);
                   retainedDraws++;
                   si = sj;
@@ -441,9 +460,6 @@ public final class GpuRegionBatchManager {
       }
    }
 
-   /**
-    * Converts camera-relative capture bytes to {@code cellOrigin}-relative coordinates.
-    */
    public static byte[] toRegionLocal(
       byte[] src,
       VertexFormat format,
@@ -500,11 +516,12 @@ public final class GpuRegionBatchManager {
       public int buildId;
       int phaseMask;
 
-      @Nullable GpuBuffer gpuBuffer;
+      GpuVertexSlabPool.@Nullable Allocation gpuAlloc;
       CompiledBucket[] buckets = new CompiledBucket[0];
       final Matrix4f frameDefaultMatrix = new Matrix4f();
       @Nullable GpuBufferSlice frameDefaultSlice;
       int frameDefaultSliceFrame;
+      int frameDefaultBatchSlot = -1;
 
       RegionCell(long sectionKey) {
          this.sectionKey = sectionKey;
@@ -514,7 +531,7 @@ public final class GpuRegionBatchManager {
       }
 
       public boolean hasUploadedGpu() {
-         return this.gpuBuffer != null && !this.gpuBuffer.isClosed();
+         return this.gpuAlloc != null && !this.gpuAlloc.isClosed();
       }
 
       public List<ResidentEntry> residents() {
@@ -658,10 +675,10 @@ public final class GpuRegionBatchManager {
             return 0;
          }
 
-         GpuBuffer nextBuffer = GpuRetainedPool.createVertexBuffer("Aeterna Cell " + this.sectionKey, cursor);
-         GpuRetainedPool.uploadSegments(nextBuffer, 0L, segments);
+         GpuVertexSlabPool.Allocation nextAlloc = GpuVertexSlabPool.allocate("Aeterna Cell", cursor);
+         GpuRetainedPool.uploadSegments(nextAlloc.buffer, nextAlloc.byteOffset, segments);
          retireBuffer();
-         this.gpuBuffer = nextBuffer;
+         this.gpuAlloc = nextAlloc;
          int id = ++nextBuildId;
          if (id == 0) {
             id = ++nextBuildId;
@@ -674,7 +691,7 @@ public final class GpuRegionBatchManager {
 
          for (int i = 0; i < this.buckets.length; i++) {
             CompiledBucket bucket = this.buckets[i];
-            bucket.wholeSlice = nextBuffer.slice(bucket.byteOffset, bucket.byteLength);
+            bucket.wholeSlice = nextAlloc.slice(bucket.byteOffset, bucket.byteLength);
             int ord = bucket.phase.ordinal();
             if (this.phaseEnd[ord] == 0) {
                this.phaseStart[ord] = i;
@@ -686,9 +703,9 @@ public final class GpuRegionBatchManager {
       }
 
       private void retireBuffer() {
-         if (this.gpuBuffer != null) {
-            GpuRetainedPool.retire(this.gpuBuffer);
-            this.gpuBuffer = null;
+         if (this.gpuAlloc != null) {
+            this.gpuAlloc.release();
+            this.gpuAlloc = null;
          }
       }
 

@@ -6,38 +6,21 @@ import com.google.gson.JsonParser
 import java.nio.file.Files
 import java.nio.file.Path
 
-/**
- * The shape of the ADS world's sky, as Hypixel's dungeon worlds have it: the overworld dimension type with the 0 to 255 height range (16 chunk sections,
- * the range the boss arena and the dungeon were captured in) and no sky light at all. A vanilla overworld is -64 to 319 with sky light on, so a room
- * with a doorway or a gap in its roof was bright in daylight on the sim and dark on Hypixel, whose server sends sky light 0 in every cell.
- *
- * The dimension type is a registry entry: the game sends it to the client by its registry id, so it cannot be made up in code (a direct holder
- * cannot be encoded in the login packet). It is changed the way a data pack changes it: [SimWorld] writes a small data pack into the world's own
- * `datapacks` folder before the world is created, and the world's data configuration lists it. The pack holds one file, `minecraft:overworld`
- * made from the game's own copy with the few values below changed, so a game version that adds a field to the dimension type still loads. The sim
- * world is deleted and built again on every open, so the pack never outlives it.
- *
- * Pure (a file write and a JSON edit): tested headless. The Minecraft side is [com.engineerclient.p3sim.SimWorld.installEnvPack].
- */
+// ADS world dim type = Hypixel dungeon worlds: overworld type, y 0..255 (16 sections; boss arena + dungeon captured there), no sky light (Hypixel sends 0 everywhere; vanilla -64..319 lit roof-gap rooms in sim).
+// Dim type = registry entry sent by id (direct holder unencodable in login) -> data pack written to world `datapacks` before creation, listed in world data config. One file minecraft:overworld
+// copied from game's own w/ few values changed -> new game fields still load. Sim world rebuilt every open -> pack never outlives it. Pure/headless; MC side: SimWorld.installEnvPack.
 object WorldEnv {
-    /** The folder name of the pack inside the world's `datapacks` folder. */
     const val PACK_NAME = "ads-env"
 
-    /** The pack's id in a world's data configuration: the game names a pack found in a world folder `file/<folder>`. */
+    // game names world-folder packs `file/<folder>`
     const val PACK_ID = "file/$PACK_NAME"
 
-    /** The lowest block y and the number of blocks from it (Hypixel's dungeon world: 0 to 255). */
     const val MIN_Y = 0
     const val HEIGHT = 256
 
-    /** The mood sound (`ambient.cave`) the vanilla overworld plays in the dark: with no sky light every enclosed room counts as dark, and Hypixel never plays it. */
+    // no sky light -> every enclosed room "dark" -> cave mood sound (ambient.cave), which Hypixel never plays
     private const val AMBIENT_SOUNDS_KEY = "minecraft:audio/ambient_sounds"
 
-    /**
-     * The overworld dimension type of the ADS world, made from the game's own [vanilla] file: no sky light, `min_y` 0, `height` and `logical_height`
-     * 256, `ambient_light` 0, and the cave mood sound taken out of its attributes. Everything else stays as the game ships it. Throws when [vanilla]
-     * is not a JSON object.
-     */
     fun dimensionTypeJson(vanilla: String): String {
         val o = JsonParser.parseString(vanilla).asJsonObject
         o.addProperty("has_skylight", false)
@@ -50,10 +33,7 @@ object WorldEnv {
         return GSON.toJson(o)
     }
 
-    /**
-     * `pack.mcmeta` for a data pack that fits exactly the running game: from format [major].[minor] up to any minor of [major]
-     * (`SharedConstants.getCurrentVersion().packVersion(PackType.SERVER_DATA)`).
-     */
+    // fits running game exactly: min_format major.minor .. any minor of major (SharedConstants...packVersion(SERVER_DATA))
     fun packMetaJson(major: Int, minor: Int): String {
         val pack = JsonObject()
         pack.addProperty("description", "ADS world settings")
@@ -64,14 +44,10 @@ object WorldEnv {
         return GSON.toJson(root)
     }
 
-    /**
-     * Writes the pack into [worldDir]`/datapacks/ads-env/` (the world folder, which does not need to exist yet): `pack.mcmeta` for format
-     * [packMajor].[packMinor] and `data/minecraft/dimension_type/overworld.json` from [vanillaDimensionJson]. Anything already in the pack folder
-     * is replaced. Returns the pack folder.
-     */
+    // -> <worldDir>/datapacks/ads-env/{pack.mcmeta, data/minecraft/dimension_type/overworld.json}; worldDir need not exist; replaces existing; returns pack dir
     fun installPack(worldDir: Path, vanillaDimensionJson: String, packMajor: Int, packMinor: Int): Path {
         val root = worldDir.resolve("datapacks").resolve(PACK_NAME)
-        // Built before anything is written, so a bad file leaves no half pack for the game to trip over.
+        // built before any write: bad file leaves no half pack
         val dimension = dimensionTypeJson(vanillaDimensionJson)
         val meta = packMetaJson(packMajor, packMinor)
         val dimFile = root.resolve("data").resolve("minecraft").resolve("dimension_type").resolve("overworld.json")

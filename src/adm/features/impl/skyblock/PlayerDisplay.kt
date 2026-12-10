@@ -143,15 +143,14 @@ object PlayerDisplay : Module(
     }
     private val speedColor by ColorSetting("Speed color", Colors.WHITE, true, "The color of the speed text.")
 
-    // Pepsi V2: the Secrets HUD moved to the "Displays" module in the Dungeons panel.
-    private val extraHuds = EXTRA_STATS.filter { it != ActionBarListener.Stat.SECRETS }.mapIndexed { i, stat ->
+    private val extraHuds = EXTRA_STATS.mapIndexed { i, stat ->
         val readout = BarText()
         registerSetting(HUD("${stat.title} HUD", "Displays the ${stat.title.lowercase()} from the action bar.", true, 10, 10 + i * 12) { example ->
             val text = if (example) example(stat) else if (LocationUtils.isInSkyblock && ActionBarListener.shown(stat)) ActionBarListener.text(stat) else null
             if (text == null) NONE else readout.draw(this, text)
         }.withStateHash {
             if (!LocationUtils.isInSkyblock || !ActionBarListener.shown(stat)) 0L
-            else (ActionBarListener.text(stat)?.hashCode() ?: 0).toLong()
+            else com.engineerclient.hud.EngineerHudCache.mix(1L, ActionBarListener.text(stat)?.hashCode() ?: 0)
         })
     }
 
@@ -184,7 +183,7 @@ object PlayerDisplay : Module(
     private const val VITALITY = "♨"
     private const val SPEED = "✦"
 
-    // Each HUD keeps its last line and size; they are rebuilt only when a number or a setting it shows changes.
+    // Each HUD caches last line+size; rebuilt only when a shown number/setting changes.
     private class Readout {
         private var a = 0
         private var b = 0
@@ -233,7 +232,7 @@ object PlayerDisplay : Module(
         }
     }
 
-    // The bar's own coloured text; measured again only when the bar hands over a new string.
+    // Bar's coloured text; remeasured only on new string.
     private class BarText {
         private var text: String? = null
         private var size = 0 to 0

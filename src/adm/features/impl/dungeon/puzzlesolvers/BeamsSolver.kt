@@ -5,7 +5,6 @@ import com.adm.events.BlockUpdateEvent
 import com.adm.events.RenderExtractEvent
 import com.adm.events.RoomEnterEvent
 import com.adm.features.impl.dungeon.map.tile.DungeonRoom
-import com.adm.features.impl.dungeon.puzzlesolvers.PuzzleSolvers.onPuzzleComplete
 import com.adm.utils.*
 import com.adm.utils.Color.Companion.withAlpha
 import com.adm.utils.Color.Companion.multiplyAlphaRgba
@@ -34,7 +33,7 @@ object BeamsSolver {
 
     private var currentLanternPairs = ConcurrentHashMap<BlockPos, Pair<BlockPos, Color>>()
 
-    // Render-side copy of currentLanternPairs, in its order: two boxes and a tracer per pair.
+    // render-side copy of currentLanternPairs, same order: 2 boxes + tracer per pair
     private var boxes = emptyArray<AABB>()
     private var fills = emptyArray<AABB>()
     private var tracers = emptyArray<List<Vec3>>()
@@ -90,7 +89,7 @@ object BeamsSolver {
         if (beamsTracer) for (i in tracers.indices) event.drawLine(tracers[i], color = colors[i], depth = false)
     }
 
-    // The selected lantern's partner, or else the nearest lantern of a pair still to link.
+    // selected lantern's partner, else nearest lantern of an unlinked pair
     fun tracer(event: RenderExtractEvent, color: Color) {
         if (DungeonUtils.currentRoomName != "Creeper Beams") return
         val level = mc.level ?: return
@@ -108,7 +107,6 @@ object BeamsSolver {
 
     fun onBlockChange(event: BlockUpdateEvent) {
         if (DungeonUtils.currentRoomName != "Creeper Beams") return
-        if (event.old.isAir && event.updated.block == Blocks.CHEST && event.pos == DungeonUtils.currentRoom?.getRealCoords(BlockPos(15, 69, 15))) onPuzzleComplete("Creeper Beams")
         if (event.pos == selected && event.updated.block == Blocks.PRISMARINE) selected = null
         if (
             event.old.block.equalsOneOf(Blocks.PRISMARINE, Blocks.SEA_LANTERN) &&
@@ -121,7 +119,7 @@ object BeamsSolver {
         }
     }
 
-    // Selection is per player: only a select sound at a lantern you just hit is yours.
+    // selection is per player: only select sound at lantern you just hit is yours
     fun onSound(packet: ClientboundSoundPacket) {
         if (packet.sound.value() != SoundEvents.ELDER_GUARDIAN_HURT || DungeonUtils.currentRoomName != "Creeper Beams") return
         val pos = BlockPos.containing(packet.x, packet.y, packet.z)
@@ -174,8 +172,7 @@ object BeamsSolver {
         return (block == Blocks.SEA_LANTERN && y >= 68) || (block == Blocks.PRISMARINE && partners.containsKey(pos))
     }
 
-    // Hits play out in order (one counted arrow a player per 10 ticks): with nothing selected only a solution lantern,
-    // then only its partner; a solution beam already up is never taken down.
+    // hits resolve in order (1 counted arrow/player/10t): nothing selected -> only a solution lantern, then only its partner; solution beam already up never removed
     private fun wrong(hits: List<Hit>): Boolean {
         val level = mc.level ?: return false
         var sel = selected
@@ -215,4 +212,3 @@ object BeamsSolver {
 
     private val colors = listOf(Colors.MINECRAFT_GOLD, Colors.MINECRAFT_GREEN, Colors.MINECRAFT_LIGHT_PURPLE, Colors.MINECRAFT_DARK_AQUA, Colors.MINECRAFT_YELLOW, Colors.MINECRAFT_DARK_RED, Colors.WHITE, Colors.MINECRAFT_DARK_PURPLE)
 }
-

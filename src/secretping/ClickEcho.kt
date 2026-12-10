@@ -1,9 +1,7 @@
 package com.engineerclient.secretping
 
-/**
- * Clicks whose first feedback is shown a tick later instead of a ping later. Each is shown once: by the server if it
- * is quicker, else here, and then the server's own is dropped. Clicks come from the game thread, sounds from the network's.
- */
+// click feedback shown 1t later instead of 1 ping. each shown once: server if quicker, else here, then server's dropped.
+// clicks from game thread, sounds from netty thread
 class ClickEcho {
     enum class Kind { CHEST, LEVER, ESSENCE }
 
@@ -22,14 +20,12 @@ class ClickEcho {
         any = true
     }
 
-    /** The next click to show now, or null. */
     @Synchronized
     fun due(tick: Int): Click? {
         if (!any) return null
         return clicks.firstOrNull { !it.shown && !it.answered && it.tick < tick }?.also { it.shown = true }
     }
 
-    /** The next click that is over, or null; [unanswered] if it was shown and the server never agreed. */
     @Synchronized
     fun over(tick: Int): Click? {
         if (!any) return null
@@ -38,16 +34,16 @@ class ClickEcho {
 
     fun unanswered(c: Click) = c.shown && !c.answered
 
-    /** The server's sound of a [kind] click at a block: true if it was already played here. */
+    // server sound of click at block: true = already played here
     @Synchronized
     fun heard(kind: Kind, x: Int, y: Int, z: Int): Boolean =
         any && answer(clicks.firstOrNull { it.kind == kind && it.x == x && it.y == y && it.z == z })
 
-    /** The same for a sound that plays at you, not at the block. */
+    // same for sounds played at player, not block
     @Synchronized
     fun heard(kind: Kind): Boolean = any && answer(clicks.firstOrNull { it.kind == kind })
 
-    /** The server refused the last [kind] click; returned if it was shown, to take back. */
+    // server refused last click; returned if shown (to revert)
     @Synchronized
     fun refused(kind: Kind): Click? {
         val c = clicks.lastOrNull { it.kind == kind && !it.answered } ?: return null
@@ -67,7 +63,7 @@ class ClickEcho {
     private fun drop(c: Click) { clicks.remove(c); any = clicks.isNotEmpty() }
 
     companion object {
-        /** Past an essence skull's 19 ticks, so a second click on one isn't shown again. */
+        // > essence skull 19t -> 2nd click on one not reshown
         const val KEPT_TICKS = 40
     }
 }

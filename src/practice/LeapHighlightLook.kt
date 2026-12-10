@@ -18,18 +18,11 @@ import net.minecraft.client.gui.components.PlayerFaceExtractor
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.util.ARGB
 
-/**
- * How a leap highlight looks (Recore's Core Leap Highlight, EE Highlight's): the part of the screen where a teammate sits in
- * ADM's Leap Menu (0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right), so the flick is already on its way when the menu
- * opens. Its settings go on [module], in this order, under the [dropdown] named [dropdownName], showing while [shown] is
- * (the highlight is on). Only ever drawn by the HUD, which renders before any open screen, so a terminal (vanilla or ADM's)
- * always draws over it: it can flash behind one but never covers or recolours a slot.
- *
- * [there] says, for the settings' text, who the highlight is for ("someone is in the core"); [color] is its colour.
- */
+// leap highlight look (Recore Core Leap Highlight, EE Highlight): screen part where teammate sits in ADM Leap Menu (0 TL, 1 TR, 2 BL,
+// 3 BR) so flick starts before menu opens. settings registered on [module] in order under dropdown [dropdownName], visible while [shown].
+// HUD-only draw, renders before any screen -> terminal always on top; may flash behind, never covers/recolours a slot
 class LeapHighlightLook(module: Module, dropdownName: String, private val shown: () -> Boolean, there: String, previewDesc: String, color: Color) {
     private val dropdown = module.registerSetting(DropdownSetting(dropdownName, desc = "").withDependency { shown() })
-    /** The look settings show: the highlight on and its dropdown open. */
     val open get() = shown() && dropdown.value
     private val previewS = module.registerSetting(BooleanSetting("Preview", false, desc = previewDesc).withDependency { open })
     private val styleS = module.registerSetting(SelectorSetting("Style", Style.EDGE_GLOW, desc = "Quadrant: the quarter of the screen with their box. Side: the whole left or right half. Top / Bottom: the whole top or bottom half. Edge Glow: a glow along that quarter's two outer edges. Corner Bracket: an L near the crosshair pointing at it. Leap Box: their leap menu box, as ADM draws it.").withDependency { open })
@@ -69,26 +62,22 @@ class LeapHighlightLook(module: Module, dropdownName: String, private val shown:
     enum class Fill(private val label: String) { SOLID("Solid"), TO_CENTRE("Fade To Crosshair"), TO_EDGE("Fade To Edge"); override fun toString() = label }
     enum class NamePos(private val label: String) { AREA("Area Middle"), CROSSHAIR("By Crosshair"); override fun toString() = label }
 
-    /** Someone to highlight: [i] is their place in ADM's Leap Menu, [since] when they got there; [extra] a line under the name. */
+    // i = ADM Leap Menu slot, since = arrival time, extra = line under name
     class Target(val i: Int, val name: String, val clazz: String, val skin: net.minecraft.world.entity.player.PlayerSkin, val since: Long, val extra: String? = null)
 
-    /** Whether it may show now, as far as the open screen goes (none, or one it's set to show behind). */
     fun screenAllows(): Boolean {
         val screen = mc.gui.screen() ?: return true
         if (!(overScreens || preview)) return false
         return overLeapS.value || !isLeapScreen(screen)
     }
 
-    /** Draws [targets], earliest first: a Side or Top / Bottom half two of them share is drawn once, as the first one's. */
+    // earliest first; shared Side/Top/Bottom half drawn once (first's)
     fun draw(gfx: GuiGraphicsExtractor, targets: List<Target>) {
         val drawnAreas = HashSet<Int>()
         for (t in targets) drawTarget(gfx, t, drawnAreas, targets.size > 1)
     }
 
-    /**
-     * One [Target]'s highlight. [drawnAreas] holds the Side / Top / Bottom halves already filled, so a half two
-     * targets share isn't filled twice (twice as strong); with [several], a name goes in its own quarter there.
-     */
+    // drawnAreas: halves already filled (else double strength); several -> name in own quarter
     private fun drawTarget(gfx: GuiGraphicsExtractor, t: Target, drawnAreas: MutableSet<Int>, several: Boolean) {
         val now = System.currentTimeMillis()
         var fade = 1f
@@ -117,7 +106,6 @@ class LeapHighlightLook(module: Module, dropdownName: String, private val shown:
         val qx1 = if (right) w else cx - g
         val qy0 = if (bottom) cy + g else 0
         val qy1 = if (bottom) h else cy - g
-        // Where a name in the middle of the area goes.
         var midX = (qx0 + qx1) / 2
         var midY = (qy0 + qy1) / 2
 
@@ -127,7 +115,6 @@ class LeapHighlightLook(module: Module, dropdownName: String, private val shown:
                 val x1 = if (style == Style.VERTICAL) w else qx1
                 val y0 = if (style == Style.SIDE) 0 else qy0
                 val y1 = if (style == Style.SIDE) h else qy1
-                // Sharing a half with another target: the name stays in this one's quarter, so the two don't overlap.
                 if (!several || style == Style.QUADRANT) { midX = (x0 + x1) / 2; midY = (y0 + y1) / 2 }
                 val area = when (style) { Style.SIDE -> if (right) 1 else 0; Style.VERTICAL -> if (bottom) 2 else 0; else -> i }
                 if (drawnAreas.add(area)) {
@@ -152,18 +139,17 @@ class LeapHighlightLook(module: Module, dropdownName: String, private val shown:
                 midX = (x0 + x1) / 2; midY = (y0 + y1) / 2
             }
             Style.BRACKET -> {
-                // An L whose corner points into the quadrant, its arms running back toward the crosshair.
                 val l = bracketSizeS.value
                 val bt = bracketWidthS.value
                 val px = cx + sx * (g + l)
                 val py = cy + sy * (g + l)
                 gfx.fill(minOf(px, px - sx * l), minOf(py, py - sy * bt), maxOf(px, px - sx * l), maxOf(py, py - sy * bt), c.rgba)
-                // The second arm starts past the first, so the corner is not drawn twice.
+                // 2nd arm starts past 1st: corner not double-drawn
                 gfx.fill(minOf(px, px - sx * bt), minOf(py - sy * bt, py - sy * l), maxOf(px, px - sx * bt), maxOf(py - sy * bt, py - sy * l), c.rgba)
                 midX = px + sx * 12; midY = py + sy * 12
             }
             Style.LEAP_BOX -> {
-                // ADM's box for that player: 24px off the centre, its Render Scale from the near corner.
+                // ADM box: 24px off centre, Render Scale from near corner
                 val bw = LeapMenu.BOX_WIDTH
                 val bh = LeapMenu.BOX_HEIGHT
                 val lx = if (right) 0 else -bw
@@ -190,7 +176,6 @@ class LeapHighlightLook(module: Module, dropdownName: String, private val shown:
         val th = (lines.size * 10 * s).toInt()
         val (tx, ty) = when (nameAtS.value) {
             NamePos.AREA -> midX - tw / 2 to midY - th / 2
-            // Just off the crosshair, on the quadrant's side.
             NamePos.CROSSHAIR -> (if (right) cx + 10 else cx - 10 - tw) to (if (bottom) cy + 10 else cy - 10 - th)
         }
         gfx.pose().pushMatrix()
@@ -201,14 +186,11 @@ class LeapHighlightLook(module: Module, dropdownName: String, private val shown:
         gfx.pose().popMatrix()
     }
 
-    /**
-     * A fill that is [color] at the side [ax]/[ay] point to (-1 left/top, 1 right/bottom, 0 the whole way) and
-     * fades out across the rect: stacked rects, each a little shorter, so they add up toward that side.
-     */
+    // fade: full at side ax/ay points to (-1 left/top, 1 right/bottom, 0 whole); stacked shrinking rects accumulate toward it
     private fun fadeRect(gfx: GuiGraphicsExtractor, x0: Int, y0: Int, x1: Int, y1: Int, color: Color, ax: Int, ay: Int) {
         if (ax == 0 && ay == 0) { gfx.fill(x0, y0, x1, y1, color.rgba); return }
         val steps = 24
-        // Per layer, so all of them together come to the colour's own opacity.
+        // per-layer alpha so stack totals colour's alpha
         val layer = Color(color.rgba, 1f - Math.pow(1.0 - color.alphaFloat, 1.0 / steps).toFloat()).rgba
         for (k in 0 until steps) {
             val f = (steps - k).toFloat() / steps

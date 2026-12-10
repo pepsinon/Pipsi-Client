@@ -21,7 +21,7 @@ object ClickGUI : AdmScreen(Component.literal("Click GUI")) {
         private set
 
     private val searchFocus = FocusRequester()
-    // Back to front: the last one draws on top and is picked first.
+    // Back to front: last draws on top, picked first.
     private val stack = mutableStateListOf<Category>()
 
     override val ui by lazy {
@@ -34,7 +34,7 @@ object ClickGUI : AdmScreen(Component.literal("Click GUI")) {
     private fun Contents() {
         TextBox(
             searchString, { searchString = it },
-            placeholder = "Search...", maxLength = 18, centered = true, radius = 0f, focusRequester = searchFocus,
+            placeholder = "Search...", maxLength = 18, centered = true, radius = 6f, focusRequester = searchFocus,
         ).size(SEARCH_W, SEARCH_H).offset({ virtualWidth / 2 - SEARCH_W / 2 }, { virtualHeight - SEARCH_FROM_BOTTOM })
         for (category in stack) key(category) {
             Panel(category) { raise(category) }

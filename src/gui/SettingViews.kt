@@ -20,10 +20,9 @@ import net.minecraft.resources.Identifier
 import kotlin.math.PI
 import kotlin.math.roundToInt
 
-/** How one setting is drawn and used; [height] may grow while something of it is open. */
 abstract class SettingView(base: RenderableSetting<*>) {
     open val setting: RenderableSetting<*> = base
-    // Subclasses override setting, which is still null while this constructor runs.
+    // subclasses override `setting`; still null during this ctor
     val shown = Anim(200f, base.isVisible)
     abstract fun height(): Int
     abstract fun draw(ui: Ui, x: Int, y: Int)
@@ -66,9 +65,9 @@ private const val SWITCH_H = 13
 private const val PILL_H = 14
 private const val ICON = 13
 private val ROUND = Corners(Theme.RADIUS)
-private val ROUND2 = Corners(0f)
-private val ROUND3 = Corners(0f)
-private val SWITCH_CORNERS = Corners(0f)
+private val ROUND2 = Corners(2f)
+private val ROUND3 = Corners(3f)
+private val SWITCH_CORNERS = Corners(SWITCH_H / 2f)
 
 fun Ui.switch(x: Int, y: Int, on: Boolean, anim: Anim, hoverAnim: Anim, onClick: () -> Unit) {
     val w = SWITCH_W
@@ -78,8 +77,7 @@ fun Ui.switch(x: Int, y: Int, on: Boolean, anim: Anim, hoverAnim: Anim, onClick:
     val corners = SWITCH_CORNERS
     g.roundedRectOutlined(x, y, x + w, y + h, Theme.surface.hoverTint(hover), Theme.accent.rgba, 1.2f, corners)
     if (p > 0f) g.roundedRectClipped(x, y, x + w, y + h, x, y, x + (w * p).roundToInt(), y + h, Theme.accent.hoverTint(hover), corners)
-    val knob = x + 2 + ((w - h) * p).roundToInt()
-    g.fill(knob, y + 2, knob + h - 4, y + h - 2, Theme.WHITE)
+    g.circle(x + h / 2 + ((w - h) * p).roundToInt(), y + h / 2, h / 2f - 2.5f, Theme.WHITE)
     click(x - 2, y - 2, x + w + 2, y + h + 2) { onClick() }
 }
 
@@ -149,7 +147,7 @@ class NumberView(override val setting: NumberSetting<*>) : SettingView(setting) 
         label(ui, x, y, head, control)
         if (AdmClickGui.focus === field) {
             val fy = y + (head - 13) / 2
-            field.draw(ui, x + RIGHT - FIELD_W, fy, x + RIGHT, fy + 13, radius = 0f)
+            field.draw(ui, x + RIGHT - FIELD_W, fy, x + RIGHT, fy + 13, radius = 3f)
         } else {
             val w = ui.font.width(setting.display)
             val textY = y + (head - 8) / 2
@@ -198,8 +196,12 @@ class NumberView(override val setting: NumberSetting<*>) : SettingView(setting) 
     }
 }
 
+private val OPTION_LABEL_CACHE = java.util.IdentityHashMap<Enum<*>, String>()
+
 val Enum<*>.optionLabel: String
-    get() = toString().takeIf { it != name } ?: name.split('_').joinToString(" ") { w -> w.lowercase().replaceFirstChar { it.uppercase() } }
+    get() = OPTION_LABEL_CACHE.getOrPut(this) {
+        toString().takeIf { it != name } ?: name.split('_').joinToString(" ") { w -> w.lowercase().replaceFirstChar { it.uppercase() } }
+    }
 
 @Suppress("UNCHECKED_CAST")
 class SelectorView(override val setting: SelectorSetting<*>) : SettingView(setting) {
@@ -209,7 +211,18 @@ class SelectorView(override val setting: SelectorSetting<*>) : SettingView(setti
     private var progress = 0f
     private val listHeight get() = setting.options.size * OPTION + 5
 
-    private val control get() = pillWidth(setting.value.optionLabel)
+    private var cachedOption: Enum<*>? = null
+    private var cachedControlW = 0
+
+    private val control: Int
+        get() {
+            val v = setting.value
+            if (v !== cachedOption) {
+                cachedOption = v
+                cachedControlW = pillWidth(v.optionLabel)
+            }
+            return cachedControlW
+        }
 
     private val longestWordWidth by lazy {
         setting.name.split(' ').maxOfOrNull { mc.font.width(it) } ?: 0
@@ -330,7 +343,7 @@ class ColorView(override val setting: ColorSetting) : SettingView(setting) {
 
     private fun marker(ui: Ui, bx: Int, by: Int, p: Float) {
         val my = by + (p * PICKER_H).roundToInt()
-        ui.g.roundedRect(bx - 1, my - 2, bx + BAR + 1, my + 2, Theme.WHITE, 0f)
+        ui.g.roundedRect(bx - 1, my - 2, bx + BAR + 1, my + 2, Theme.WHITE, 2f)
     }
 
     private fun dragArea(ui: Ui, x0: Int, y0: Int, x1: Int, y1: Int, onMove: (Float, Float) -> Unit) {
@@ -430,7 +443,8 @@ class DropdownView(override val setting: DropdownSetting) : SettingView(setting)
         label(ui, x, y, rh, ICON)
         val h = hover.update(ui.hovered(x, y, x + Theme.WIDTH, y + rh))
         ui.icon(CHEVRON, x + RIGHT - ICON, y + (rh - ICON) / 2, ICON, h, turn.update(setting.value) * (PI / 2).toFloat())
-        ui.click(x, y, x + Theme.WIDTH, y + rh) { setting.value = !setting.value }
+        val toggle = { setting.value = !setting.value }
+        ui.click(x, y, x + Theme.WIDTH, y + rh, right = toggle, left = toggle)
     }
 
     private companion object {

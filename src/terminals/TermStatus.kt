@@ -1,6 +1,7 @@
 package com.engineerclient.terminals
 
 import com.engineerclient.EngineerClient.mc
+import com.engineerclient.hud.EngineerHudCache
 import com.engineerclient.practice.TermInfo
 import com.adm.events.EntityEvent
 import com.adm.events.LevelEvent
@@ -17,7 +18,6 @@ import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.world.entity.decoration.ArmorStand
 import net.minecraft.world.phys.AABB
 
-/** What's left in P3: waypoints on inactive terminals, devices and levers, and each section's count. */
 object TermStatus {
     enum class Show(private val label: String, val terminals: Boolean, val devices: Boolean, val levers: Boolean) {
         All("All", true, true, true),
@@ -93,13 +93,31 @@ object TermStatus {
         return g.line("§f($c$done§f/§a$total§f)")
     }
 
+    fun infoHash(): Long {
+        if (!(TerminalSection.statusOn && DungeonUtils.inBoss && shouldRender)) return 0L
+        var h = 1L
+        h = EngineerHudCache.mix(h, levers)
+        h = EngineerHudCache.mix(h, terminals)
+        h = EngineerHudCache.mix(h, if (device) 1 else 0)
+        h = EngineerHudCache.mix(h, P3Progress.section)
+        return EngineerHudCache.mix(h, if (P3Progress.gate) 1 else 0)
+    }
+
+    fun sectionHash(): Long = if (!TerminalSection.statusOn) 0L else TermInfo.sectionNumber()?.toLong() ?: 0L
+
+    fun progressHash(): Long {
+        if (!TerminalSection.statusOn) return 0L
+        val (done, total) = TermInfo.sectionProgress() ?: return 0L
+        return EngineerHudCache.mix(EngineerHudCache.mix(EngineerHudCache.mix(1L, done), total), if (TerminalSection.colorProgress) 1 else 0)
+    }
+
     private fun GuiGraphicsExtractor.line(s: String): Pair<Int, Int> {
         text(s, 0, 0, Colors.WHITE, true)
         return mc.font.width(s) to 9
     }
 
     fun install() {
-        // The counts are kept through F7's boss with Status off too, so switching it on mid-P3 shows them right.
+        // counts tracked through F7 boss even w/ Status off -> enabling mid-P3 correct
         listen({ TerminalSection.statusOn || (DungeonUtils.inBoss && DungeonUtils.floor?.floorNumber == 7) }, { shouldRender = false; resetState() }) {
             on<P3Progress.Done> {
                 val completed = task.done.also { if (it == 1) firstInSection = true }
@@ -116,7 +134,7 @@ object TermStatus {
 
             on<LevelEvent.Load> { inactive.clear(); shouldRender = false; resetState() }
         }
-        Live.listen({ TerminalSection.statusOn }, ::off) {
+        Live.listen({ TerminalSection.statusOn && P3Terminals.inF7Boss() }, ::off) {
             on<EntityEvent.SetData> {
                 val stand = entity as? ArmorStand ?: return@on
                 if (DungeonUtils.getF7Phase() == M7Phases.P3) track(stand)
@@ -126,7 +144,7 @@ object TermStatus {
             on<RenderExtractEvent> {
                 if (!wasOn) {
                     wasOn = true
-                    // Stands named while Status was off were never tracked.
+                    // stands named while Status off were never tracked
                     if (DungeonUtils.getF7Phase() == M7Phases.P3) mc.level?.entitiesForRendering()?.forEach { (it as? ArmorStand)?.let(::track) }
                 }
                 if (inactive.isEmpty()) return@on

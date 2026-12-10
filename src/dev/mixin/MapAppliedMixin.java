@@ -8,14 +8,8 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/**
- * Dungeon Recorder: a map's whole picture once the client has applied a map packet (`mapfull`).
- *
- * handleMapItemData first hops to the game thread (PacketUtils.ensureRunningOnSameThread throws on
- * the network thread before the method ends), so TAIL only runs on the game thread, with the patch
- * applied to the map. Optional (require = 0): if the target ever moves, the recorder only loses
- * this line; the packet line still has the patch.
- */
+// Recorder `mapfull`. handleMapItemData hops to game thread first (ensureRunningOnSameThread throws on net thread), so TAIL = game thread w/ patch applied.
+// require=0: if target moves only this line lost; packet line still has the patch.
 @Mixin(ClientPacketListener.class)
 public class MapAppliedMixin {
 
@@ -29,7 +23,7 @@ public class MapAppliedMixin {
         try {
             WorldCapture.mapApplied(packet);
         } catch (Throwable ignored) {
-            // Never let the recorder break the game.
+            // never let recorder break the game
         }
     }
 }

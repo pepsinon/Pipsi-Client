@@ -10,24 +10,12 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.nio.file.Files
 
-/**
- * Random Stuff's Clean Chat: hides chat lines its rules mark Block — at the very last step, when the chat GUI is about to
- * add the line to its list (see ChatComponentMixin).
- *
- * That placement is the point. Everything else that reads chat — ADM's parsers, this mod's
- * own rotation, other mods, anything on Fabric's message events or the packet —
- * runs before the GUI, and none of it is touched: a hidden line is still received, still parsed
- * by every mod, still written to latest.log, it just never appears on screen. Cancelling a chat
- * event or the packet would have silenced the other mods too.
- *
- * Rules come from `chat/hidden.json` in the jar. `config/engineerclient/chat-hider.json`, of the same shape, holds only the
- * player's own rules, which go ahead of the built-in ones (Reload Rules picks it up).
- */
+// Clean Chat: Block-rule lines dropped at last step, when chat GUI adds line (ChatComponentMixin) -> mods, parsers,
+// Fabric events, latest.log still see it; cancelling event/packet would silence other mods too.
+// rules: jar chat/hidden.json; config/engineerclient/chat-hider.json (same shape) = player rules only, applied first
 object ChatHider {
-    /** Clean Chat's Reload Rules. */
     fun reload() = load(announce = true)
 
-    /** /pepsi chathide: a block rule added to the player's own rules. */
     fun addRule(regex: String) {
         try { java.util.regex.Pattern.compile(regex) } catch (e: java.util.regex.PatternSyntaxException) {
             return EngineerClient.msg("§cInvalid regex: ${e.description}")
@@ -45,7 +33,6 @@ object ChatHider {
         reload()
     }
 
-    /** /pepsi chathide list: the player's own rules, numbered for remove. */
     fun listRules() {
         val own = try { ownEntries() } catch (t: Throwable) { return EngineerClient.msg("§cCould not read ${userFile.fileName}.") }
         if (own.isEmpty()) return EngineerClient.msg("§7clean chat: you have no rules of your own.")
@@ -56,12 +43,11 @@ object ChatHider {
         }
     }
 
-    /** /pepsi chathide remove: drops the player's own rule [index] (1-based, as listed). */
     fun removeRule(index: Int) {
         try {
             val root = if (Files.exists(userFile)) JsonParser.parseString(Files.readString(userFile)).asJsonObject else JsonObject()
             val own = ownEntries(root)
-            val (array, entry) = own.getOrNull(index - 1) ?: return EngineerClient.msg("§cNo rule #$index; /pepsi chathide list shows them.")
+            val (array, entry) = own.getOrNull(index - 1) ?: return EngineerClient.msg("§cNo rule #$index; /adm chathide list shows them.")
             array.remove(entry)
             write(root)
             EngineerClient.msg("§7clean chat: removed §f${entry.get("regex")?.asString}")
@@ -89,7 +75,7 @@ object ChatHider {
         Files.writeString(userFile, GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(root))
     }
 
-    // Older builds copied every built-in rule into the file; only the player's own stay, so later built-in changes reach them.
+    // older builds copied all built-ins into file; keep only player rules so built-in updates reach them
     private fun ownRules(text: String, bundled: ChatRules): ChatRules {
         val root = JsonParser.parseString(text).asJsonObject
         var dropped = false
@@ -129,7 +115,7 @@ object ChatHider {
     private val BLANK = Regex("§.|[\\s\u00A0\u200B-\u200D\u2800\uFEFF]")
     private fun blank(c: Component) = BLANK.replace(c.string, "").isEmpty()
 
-    // A section's lines are indented; anything else ends it even without a blank line.
+    // section lines indented; non-indented line ends section even w/o blank
     private fun indented(c: Component): Boolean {
         val s = c.string
         var i = 0
@@ -137,7 +123,7 @@ object ChatHider {
         return i < s.length && s[i].isWhitespace()
     }
 
-    /** True = do not display. Hypixel frames messages with blank lines: those around a hidden one go with it. */
+    // true = hide. Hypixel frames msgs w/ blank lines: blanks around hidden line hidden too
     fun hides(message: Component, all: MutableList<GuiMessage>, lines: MutableList<GuiMessage.Line>): Boolean {
         if (inSection && com.engineerclient.render.Visibility.cleansChat()) {
             if (blank(message)) { inSection = false; afterHidden = true; return true }

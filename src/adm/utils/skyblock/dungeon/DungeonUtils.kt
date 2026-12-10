@@ -64,7 +64,6 @@ object DungeonUtils {
     inline val dungeonTime: String
         get() = DungeonListener.dungeonStats.elapsedTime
 
-    /** The tab list's clock has counted: the run is under way. */
     val clockRunning: Boolean
         get() = dungeonTime.any { it in '1'..'9' }
 
@@ -123,10 +122,10 @@ object DungeonUtils {
     var score: Int = 0
         private set
 
-    // a Spirit pet waives the first death's extra point; who has one isn't known, so it's always assumed
+    // Spirit pet waives first death's extra point; unknown who has one -> always assumed
     fun deathPenalty(deaths: Int): Int = (deaths * 2 - 1).coerceAtLeast(0)
 
-    // required is the floor's secret percentage; null (no floor) scores no exploration.
+    // required = floor secret %; null (no floor) -> no exploration score
     fun calcScore(secrets: Int, totalSecrets: Int, required: Float?, rooms: Int, totalRooms: Int, puzzlesLeft: Int, deaths: Int, bonus: Int): Int {
         val total = if (totalRooms != 0) totalRooms else 36
         val exploration = required?.let {
@@ -155,21 +154,10 @@ object DungeonUtils {
                 ).toInt()
             } ?: 0
 
-    /**
-     * Checks if the current dungeon floor number matches any of the specified options.
-     *
-     * @param options The floor number options to compare with the current dungeon floor.
-     * @return `true` if the current dungeon floor matches any of the specified options, otherwise `false`.
-     */
     fun isFloor(vararg options: Int): Boolean {
         return floor?.floorNumber?.let { it in options } ?: false
     }
 
-    /**
-     * Gets the current phase of floor 7 boss.
-     *
-     * @return The current phase of floor 7 boss, or `null` if the player is not in the boss room.
-     */
     fun getF7Phase(): M7Phases {
         if ((floor?.floorNumber != 7 || !inBoss) && !LocationUtils.isCurrentArea(Island.SinglePlayer)) return M7Phases.Unknown
 
@@ -189,11 +177,6 @@ object DungeonUtils {
         else 1 - 0.25 - (floor(currentDungeonPlayer.clazzLvl / 2.0) / 100) * if (dungeonTeammates.count { it.clazz == DungeonClass.MAGE } == 1) 2 else 1
     }
 
-    /**
-     * Gets the new ability cooldown after mage cooldown reductions.
-     * @param baseSeconds The base cooldown of the ability in seconds. Eg 10
-     * @return The new time
-     */
     fun getAbilityCooldown(baseSeconds: Long): Long {
         return (baseSeconds * getMageCooldownMultiplier()).roundToLong()
     }
@@ -206,7 +189,7 @@ object DungeonUtils {
             val (_, name, clazz, clazzLevel) = tablistRegex.find(line)?.destructured ?: continue
 
             previousTeammates.find { it.name == name }?.let { player ->
-                // A class picked before the run starts replaces the last; DEAD keeps it.
+                // pre-run class pick replaces last; DEAD keeps it
                 val picked = DungeonClass.entries.find { it.name.equals(clazz, ignoreCase = true) }
                 if (picked != null && picked != DungeonClass.EMPTY && picked != player.clazz || player.clazz == DungeonClass.EMPTY) {
                     player.clazz = picked ?: DungeonClass.EMPTY

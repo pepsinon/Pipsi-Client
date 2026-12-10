@@ -13,8 +13,10 @@ import io.github.aeterna.Aeterna;
 import io.github.aeterna.VertexReplay;
 import io.github.aeterna.residency.EntityResident;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
-import java.nio.ByteBuffer;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.nio.ByteOrder;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -28,17 +30,13 @@ import net.minecraft.world.level.Level;
 import org.joml.Matrix4f;
 import org.jspecify.annotations.Nullable;
 
-/**
- * GPU-retained per-entity rigid mesh manager for translating/bobbing/Y-rotating entities
- * (e.g., invisible ArmorStands wearing skulls or holding items, ItemDisplays).
- *
- * <p>Meshes are captured once in entity-local space, deduplicated in VRAM by content hash,
- * and drawn with per-frame {@code DynamicTransforms} matrices on the GPU—eliminating
- * per-frame CPU {@code VertexReplay} transforms and renderer extraction.
- */
+// Rigid moving/bobbing/Y-rotating entities (skull/item stands, ItemDisplays): mesh captured once entity-local, VRAM-dedup by content hash, drawn w/ per-frame DynamicTransforms (no CPU VertexReplay).
 public final class RigidGpuBatchManager {
    private static final int PHASE_COUNT = GpuPassPhase.values().length;
+   private static final int MAX_UNREFERENCED_MESHES = 256;
+   private static final VarHandle FLOAT_NATIVE = MethodHandles.byteArrayViewVarHandle(float[].class, ByteOrder.nativeOrder());
    private static final Int2ObjectOpenHashMap<List<RigidMesh>> MESH_CACHE = new Int2ObjectOpenHashMap<>(256);
+   private static final ArrayDeque<RigidMesh> UNREFERENCED_LRU = new ArrayDeque<>(MAX_UNREFERENCED_MESHES);
    private static final List<EntityResident> VISIBLE_RIGID = new ArrayList<>(128);
    private static final List<RigidDrawItem> DRAW_QUEUE = new ArrayList<>(256);
    private static final int[] MAX_INDEX_BY_TOPOLOGY = new int[PrimitiveTopology.values().length];
@@ -57,6 +55,7 @@ public final class RigidGpuBatchManager {
 
    private static @Nullable Level activeLevel;
    private static int meshEpoch = 1;
+   private static int worldEpoch = 1;
    private static int framePhaseMask;
    private static final List<RigidDrawItem> POOL_DRAW_ITEMS = new ArrayList<>(128);
    private static int activePoolIndex;
@@ -87,22 +86,56 @@ public final class RigidGpuBatchManager {
 
    public static void syncLevel(@Nullable Level level) {
       if (level != activeLevel) {
-         clearAll();
+         onWorldSwap();
          activeLevel = level;
       }
    }
 
+   public static int currentWorldEpoch() {
+      return worldEpoch;
+   }
+
+   public static void onWorldSwap() {
+      worldEpoch++;
+      UNREFERENCED_LRU.clear();
+      for (List<RigidMesh> bucket : MESH_CACHE.values()) {
+         for (int i = 0, n = bucket.size(); i < n; i++) {
+            RigidMesh m = bucket.get(i);
+            m.refCount = 0;
+            if (!m.isClosed()) {
+               UNREFERENCED_LRU.addLast(m);
+            }
+         }
+      }
+      while (UNREFERENCED_LRU.size() > MAX_UNREFERENCED_MESHES) {
+         RigidMesh oldest = UNREFERENCED_LRU.pollFirst();
+         if (oldest != null && oldest.refCount == 0) {
+            evictMesh(oldest);
+         }
+      }
+      VISIBLE_RIGID.clear();
+      DRAW_QUEUE.clear();
+      activePoolIndex = 0;
+      activeLevel = null;
+      framePhaseMask = 0;
+      preparedThisFrame = false;
+   }
+
    public static void clearAll() {
       meshEpoch++;
+      worldEpoch++;
       for (List<RigidMesh> bucket : MESH_CACHE.values()) {
          for (int i = 0, n = bucket.size(); i < n; i++) {
             bucket.get(i).retire();
          }
       }
       MESH_CACHE.clear();
+      UNREFERENCED_LRU.clear();
       VISIBLE_RIGID.clear();
       DRAW_QUEUE.clear();
+      POOL_DRAW_ITEMS.clear();
       activePoolIndex = 0;
+      activeLevel = null;
       framePhaseMask = 0;
       preparedThisFrame = false;
    }
@@ -146,6 +179,9 @@ public final class RigidGpuBatchManager {
             continue;
          }
          framePhaseMask |= mesh.phaseMask;
+         for (CompiledSlice slice : mesh.slices) {
+            GpuTextures.resolve(slice.access);
+         }
          for (int t = 0; t < MAX_INDEX_BY_TOPOLOGY.length; t++) {
             if (mesh.maxIndexByTopology[t] > MAX_INDEX_BY_TOPOLOGY[t]) {
                MAX_INDEX_BY_TOPOLOGY[t] = mesh.maxIndexByTopology[t];
@@ -157,7 +193,9 @@ public final class RigidGpuBatchManager {
       for (int t = 0; t < topologies.length; t++) {
          int needed = MAX_INDEX_BY_TOPOLOGY[t];
          if (needed > 0) {
-            RenderSystem.getSequentialBuffer(topologies[t]).requestIndexCount(needed);
+            AutoStorageIndexBuffer seqIdx = RenderSystem.getSequentialBuffer(topologies[t]);
+            seqIdx.requestIndexCount(needed);
+            seqIdx.resizeToRequestedIndexCount();
          }
       }
    }
@@ -216,17 +254,10 @@ public final class RigidGpuBatchManager {
 
       Matrix4f baseMv = RenderSystem.getModelViewStack();
 
+      DynamicTransformBatcher.begin();
       for (int i = 0, n = DRAW_QUEUE.size(); i < n; i++) {
          RigidDrawItem item = DRAW_QUEUE.get(i);
          EntityResident resident = item.resident;
-         RigidMesh mesh = item.mesh;
-         CompiledSlice slice = item.slice;
-         RenderTypePrepareAccess access = slice.access;
-         CompiledRenderPipeline compiledPipeline = item.pipeline;
-
-         passState.bindPipeline(pass, compiledPipeline);
-         passState.bindTextures(pass, slice.renderType, access);
-
          Entity e = resident.entity;
          float tx = (float)(Mth.lerp(partialTick, e.xOld, e.getX()) - camX);
          float ty = (float)(Mth.lerp(partialTick, e.yOld, e.getY()) - camY);
@@ -242,26 +273,41 @@ public final class RigidGpuBatchManager {
                item.mvCopy.rotateY((float)Math.toRadians(dYaw));
             }
          }
+         item.batchSlot = item.slice.usesDefaultDynamic ? DynamicTransformBatcher.add(item.mvCopy) : -1;
+      }
+      GpuBufferSlice[] batchedSlices = DynamicTransformBatcher.upload();
 
-         GpuBufferSlice dynamicSlice = slice.usesDefaultDynamic
-            ? RenderSystem.getDynamicUniforms().writeTransform(item.mvCopy)
+      for (int i = 0, n = DRAW_QUEUE.size(); i < n; i++) {
+         RigidDrawItem item = DRAW_QUEUE.get(i);
+         RigidMesh mesh = item.mesh;
+         CompiledSlice slice = item.slice;
+         RenderTypePrepareAccess access = slice.access;
+         CompiledRenderPipeline compiledPipeline = item.pipeline;
+
+         passState.bindPipeline(pass, compiledPipeline);
+         if (!passState.bindTextures(pass, slice.renderType, access)) {
+            continue;
+         }
+
+         GpuBufferSlice dynamicSlice = item.batchSlot >= 0
+            ? batchedSlices[item.batchSlot]
             : access.aeterna$writeDynamicTransforms(item.mvCopy);
          passState.bindDynamicTransforms(pass, dynamicSlice);
 
          AutoStorageIndexBuffer seqIdx = RenderSystem.getSequentialBuffer(slice.topology);
          passState.bindIndexBuffer(pass, seqIdx.getBuffer(slice.indexCount), seqIdx.type());
 
-         GpuBufferSlice vSlice = mesh.gpuBuffer.slice(slice.byteOffset, slice.byteLength);
-         pass.setVertexBuffer(0, vSlice);
+         GpuBufferSlice vSlice = slice.cachedVertexSlice != null
+            ? slice.cachedVertexSlice
+            : mesh.allocation.slice(slice.byteOffset, slice.byteLength);
+         passState.bindVertexBuffer(pass, vSlice);
          pass.drawIndexed(slice.indexCount, 1, 0, 0, 0);
          rigidDraws++;
       }
       DRAW_QUEUE.clear();
    }
 
-   /**
-    * Converts camera-relative capture bytes to entity-local coordinates around {@code (entityX, entityY, entityZ)}.
-    */
+   // Camera-relative capture bytes -> entity-local around (entityX, entityY, entityZ).
    public static byte[] toEntityLocal(
       byte[] src,
       VertexFormat format,
@@ -273,21 +319,60 @@ public final class RigidGpuBatchManager {
       double entityY,
       double entityZ
    ) {
+      return toEntityLocal(src, format, vertexCount, captureCamX, captureCamY, captureCamZ, entityX, entityY, entityZ, 0.0F);
+   }
+
+   // Camera-relative capture bytes -> canonical entity-local around (entityX, entityY, entityZ) un-rotated by canonicalYawDeg around +Y.
+   public static byte[] toEntityLocal(
+      byte[] src,
+      VertexFormat format,
+      int vertexCount,
+      double captureCamX,
+      double captureCamY,
+      double captureCamZ,
+      double entityX,
+      double entityY,
+      double entityZ,
+      float canonicalYawDeg
+   ) {
       int posOffset = VertexReplay.positionOffset(format);
+      int normalOffset = VertexReplay.normalOffset(format);
       byte[] out = src.clone();
       double sx = captureCamX - entityX;
       double sy = captureCamY - entityY;
       double sz = captureCamZ - entityZ;
-      if (sx == 0.0 && sy == 0.0 && sz == 0.0) {
+      boolean hasYaw = Math.abs(canonicalYawDeg) > 1.0E-4F;
+      if (sx == 0.0 && sy == 0.0 && sz == 0.0 && !hasYaw) {
          return out;
       }
+      double rad = hasYaw ? Math.toRadians(canonicalYawDeg) : 0.0;
+      float cos = hasYaw ? (float)Math.cos(rad) : 1.0F;
+      float sin = hasYaw ? (float)Math.sin(rad) : 0.0F;
       int stride = format.getVertexSize();
-      ByteBuffer view = ByteBuffer.wrap(out).order(ByteOrder.nativeOrder());
       for (int i = 0; i < vertexCount; i++) {
-         int p = i * stride + posOffset;
-         view.putFloat(p, (float)((double)view.getFloat(p) + sx));
-         view.putFloat(p + 4, (float)((double)view.getFloat(p + 4) + sy));
-         view.putFloat(p + 8, (float)((double)view.getFloat(p + 8) + sz));
+         int base = i * stride;
+         int p = base + posOffset;
+         float x = (float)((double)(float)FLOAT_NATIVE.get(out, p) + sx);
+         float y = (float)((double)(float)FLOAT_NATIVE.get(out, p + 4) + sy);
+         float z = (float)((double)(float)FLOAT_NATIVE.get(out, p + 8) + sz);
+         if (hasYaw) {
+            float rx = x * cos + z * sin;
+            float rz = -x * sin + z * cos;
+            x = rx;
+            z = rz;
+            if (normalOffset >= 0) {
+               int n = base + normalOffset;
+               float nx = out[n] / 127.0F;
+               float nz = out[n + 2] / 127.0F;
+               float rnx = nx * cos + nz * sin;
+               float rnz = -nx * sin + nz * cos;
+               out[n] = (byte)Math.round(Math.max(-1.0F, Math.min(1.0F, rnx)) * 127.0F);
+               out[n + 2] = (byte)Math.round(Math.max(-1.0F, Math.min(1.0F, rnz)) * 127.0F);
+            }
+         }
+         FLOAT_NATIVE.set(out, p, x);
+         FLOAT_NATIVE.set(out, p + 4, y);
+         FLOAT_NATIVE.set(out, p + 8, z);
       }
       return out;
    }
@@ -302,6 +387,9 @@ public final class RigidGpuBatchManager {
          for (int i = 0, n = bucket.size(); i < n; i++) {
             RigidMesh existing = bucket.get(i);
             if (!existing.isClosed() && existing.matches(slices)) {
+               if (existing.refCount == 0) {
+                  UNREFERENCED_LRU.remove(existing);
+               }
                existing.retain();
                meshHits++;
                return existing;
@@ -318,20 +406,41 @@ public final class RigidGpuBatchManager {
       return created;
    }
 
+   public static void releaseMesh(@Nullable RigidMesh mesh, int residentWorldEpoch) {
+      if (mesh == null || residentWorldEpoch != worldEpoch) {
+         return;
+      }
+      releaseMesh(mesh);
+   }
+
    public static void releaseMesh(@Nullable RigidMesh mesh) {
       if (mesh == null) {
          return;
       }
       if (mesh.release()) {
-         List<RigidMesh> bucket = MESH_CACHE.get(mesh.hash);
-         if (bucket != null) {
-            bucket.remove(mesh);
-            if (bucket.isEmpty()) {
-               MESH_CACHE.remove(mesh.hash);
+         if (mesh.epoch != meshEpoch || mesh.isClosed()) {
+            evictMesh(mesh);
+            return;
+         }
+         UNREFERENCED_LRU.addLast(mesh);
+         while (UNREFERENCED_LRU.size() > MAX_UNREFERENCED_MESHES) {
+            RigidMesh oldest = UNREFERENCED_LRU.pollFirst();
+            if (oldest != null && oldest.refCount == 0) {
+               evictMesh(oldest);
             }
          }
-         mesh.retire();
       }
+   }
+
+   private static void evictMesh(RigidMesh mesh) {
+      List<RigidMesh> bucket = MESH_CACHE.get(mesh.hash);
+      if (bucket != null) {
+         bucket.remove(mesh);
+         if (bucket.isEmpty()) {
+            MESH_CACHE.remove(mesh.hash);
+         }
+      }
+      mesh.retire();
    }
 
    private static int computeHash(List<RegionDrawSlice> slices) {
@@ -343,9 +452,79 @@ public final class RigidGpuBatchManager {
          h = 31 * h + s.topology().ordinal();
          h = 31 * h + System.identityHashCode(s.format());
          h = 31 * h + s.vertexCount();
-         h = 31 * h + Arrays.hashCode(s.localBytes());
+         h = 31 * h + hashVertexAttributes(s.format(), s.vertexCount(), s.localBytes());
       }
       return h;
+   }
+
+   static int hashVertexAttributes(VertexFormat format, int vertexCount, byte[] data) {
+      int stride = format.getVertexSize();
+      int posOffset = VertexReplay.positionOffset(format);
+      int normalOffset = VertexReplay.normalOffset(format);
+      return hashVertexAttributesRaw(stride, posOffset, normalOffset, vertexCount, data);
+   }
+
+   // Package-private pure helper for unit testing without VertexFormat initialization.
+   static int hashVertexAttributesRaw(int stride, int posOffset, int normalOffset, int vertexCount, byte[] data) {
+      int h = 1;
+      for (int v = 0; v < vertexCount; v++) {
+         int base = v * stride;
+         for (int b = 0; b < stride; b++) {
+            if ((posOffset >= 0 && b >= posOffset && b < posOffset + 12)
+               || (normalOffset >= 0 && b >= normalOffset && b < normalOffset + 3)) {
+               continue;
+            }
+            h = 31 * h + data[base + b];
+         }
+      }
+      return h;
+   }
+
+   static boolean matchVertexBytes(VertexFormat format, int vertexCount, byte[] a, byte[] b) {
+      if (a.length != b.length) {
+         return false;
+      }
+      int stride = format.getVertexSize();
+      int posOffset = VertexReplay.positionOffset(format);
+      int normalOffset = VertexReplay.normalOffset(format);
+      return matchVertexBytesRaw(stride, posOffset, normalOffset, vertexCount, a, b);
+   }
+
+   static boolean matchVertexBytesRaw(int stride, int posOffset, int normalOffset, int vertexCount, byte[] a, byte[] b) {
+      if (a.length != b.length || a.length < vertexCount * stride) {
+         return false;
+      }
+      for (int v = 0; v < vertexCount; v++) {
+         int base = v * stride;
+         if (posOffset >= 0) {
+            int p = base + posOffset;
+            float ax = (float)FLOAT_NATIVE.get(a, p);
+            float bx = (float)FLOAT_NATIVE.get(b, p);
+            float ay = (float)FLOAT_NATIVE.get(a, p + 4);
+            float by = (float)FLOAT_NATIVE.get(b, p + 4);
+            float az = (float)FLOAT_NATIVE.get(a, p + 8);
+            float bz = (float)FLOAT_NATIVE.get(b, p + 8);
+            if (Math.abs(ax - bx) > 5.0E-4F || Math.abs(ay - by) > 5.0E-4F || Math.abs(az - bz) > 5.0E-4F) {
+               return false;
+            }
+         }
+         if (normalOffset >= 0) {
+            int n = base + normalOffset;
+            if (Math.abs(a[n] - b[n]) > 2 || Math.abs(a[n + 1] - b[n + 1]) > 2 || Math.abs(a[n + 2] - b[n + 2]) > 2) {
+               return false;
+            }
+         }
+         for (int k = 0; k < stride; k++) {
+            if ((posOffset >= 0 && k >= posOffset && k < posOffset + 12)
+               || (normalOffset >= 0 && k >= normalOffset && k < normalOffset + 3)) {
+               continue;
+            }
+            if (a[base + k] != b[base + k]) {
+               return false;
+            }
+         }
+      }
+      return true;
    }
 
    private static @Nullable RigidMesh buildMesh(int hash, List<RegionDrawSlice> input) {
@@ -387,9 +566,12 @@ public final class RigidGpuBatchManager {
       if (cursor <= 0) {
          return null;
       }
-      GpuBuffer gpuBuffer = GpuRetainedPool.createVertexBuffer("Aeterna RigidMesh " + hash, cursor);
-      GpuRetainedPool.uploadSegments(gpuBuffer, 0L, segments);
-      return new RigidMesh(hash, meshEpoch, gpuBuffer, compiled, input, phaseMask, phaseStart, phaseEnd, maxIdx);
+      GpuVertexSlabPool.Allocation allocation = GpuVertexSlabPool.allocate("AeternaRigid", cursor);
+      GpuRetainedPool.uploadSegments(allocation.buffer, allocation.byteOffset, segments);
+      for (CompiledSlice slice : compiled) {
+         slice.cachedVertexSlice = allocation.slice(slice.byteOffset, slice.byteLength);
+      }
+      return new RigidMesh(hash, meshEpoch, allocation, compiled, input, phaseMask, phaseStart, phaseEnd, maxIdx);
    }
 
    private static RigidDrawItem obtainDrawItem() {
@@ -405,7 +587,7 @@ public final class RigidGpuBatchManager {
    public static final class RigidMesh {
       final int hash;
       final int epoch;
-      final GpuBuffer gpuBuffer;
+      final GpuVertexSlabPool.Allocation allocation;
       final CompiledSlice[] slices;
       final List<RegionDrawSlice> sourceSlices;
       final int phaseMask;
@@ -418,7 +600,7 @@ public final class RigidGpuBatchManager {
       RigidMesh(
          int hash,
          int epoch,
-         GpuBuffer gpuBuffer,
+         GpuVertexSlabPool.Allocation allocation,
          CompiledSlice[] slices,
          List<RegionDrawSlice> sourceSlices,
          int phaseMask,
@@ -428,7 +610,7 @@ public final class RigidGpuBatchManager {
       ) {
          this.hash = hash;
          this.epoch = epoch;
-         this.gpuBuffer = gpuBuffer;
+         this.allocation = allocation;
          this.slices = slices;
          this.sourceSlices = List.copyOf(sourceSlices);
          this.phaseMask = phaseMask;
@@ -438,7 +620,7 @@ public final class RigidGpuBatchManager {
       }
 
       boolean isClosed() {
-         return this.retired || this.epoch != meshEpoch || this.gpuBuffer.isClosed();
+         return this.retired || this.epoch != meshEpoch || this.allocation.isClosed();
       }
 
       void retain() {
@@ -446,13 +628,16 @@ public final class RigidGpuBatchManager {
       }
 
       boolean release() {
+         if (this.refCount <= 0) {
+            return false;
+         }
          return --this.refCount <= 0;
       }
 
       void retire() {
          if (!this.retired) {
             this.retired = true;
-            GpuRetainedPool.retire(this.gpuBuffer);
+            this.allocation.release();
          }
       }
 
@@ -468,7 +653,7 @@ public final class RigidGpuBatchManager {
                || a.topology() != b.topology()
                || a.format() != b.format()
                || a.vertexCount() != b.vertexCount()
-               || !Arrays.equals(a.localBytes(), b.localBytes())) {
+               || !matchVertexBytes(a.format(), a.vertexCount(), a.localBytes(), b.localBytes())) {
                return false;
             }
          }
@@ -485,6 +670,7 @@ public final class RigidGpuBatchManager {
       final int byteOffset;
       final int byteLength;
       final int indexCount;
+      @Nullable GpuBufferSlice cachedVertexSlice;
       @Nullable CompiledRenderPipeline cachedPipeline;
       @Nullable OitStage cachedOitStage;
 
@@ -508,5 +694,6 @@ public final class RigidGpuBatchManager {
       CompiledSlice slice;
       CompiledRenderPipeline pipeline;
       final Matrix4f mvCopy = new Matrix4f();
+      int batchSlot = -1;
    }
 }

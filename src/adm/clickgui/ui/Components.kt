@@ -67,16 +67,36 @@ fun wrapLabel(text: String, room: Int): List<String> {
     if (room <= 0 || font.width(text) <= room) return listOf(text)
     val lines = ArrayList<String>(2)
     var line = ""
+    var fresh = true
     for (word in text.split(' ')) {
-        val joined = if (line.isEmpty()) word else "$line $word"
-        if (line.isEmpty() || font.width(joined) <= room) line = joined
-        else {
+        val joined = if (fresh) word else "$line $word"
+        if (fresh || font.width(joined) <= room) {
+            line = joined
+            fresh = false
+        } else {
             lines += line
-            line = word
+            line = carriedCodes(line) + word
         }
     }
-    if (line.isNotEmpty()) lines += line
+    if (!fresh) lines += line
     return lines
+}
+
+// lines draw separately -> re-apply § color/style still active at end of prev line
+internal fun carriedCodes(line: String): String {
+    var color = ""
+    val styles = StringBuilder()
+    var i = line.indexOf('§')
+    while (i >= 0 && i + 1 < line.length) {
+        val code = line[i + 1].lowercaseChar()
+        when (code) {
+            in '0'..'9', in 'a'..'f' -> { color = "§$code"; styles.clear() }
+            in 'k'..'o' -> if ("§$code" !in styles) styles.append('§').append(code)
+            'r' -> { color = ""; styles.clear() }
+        }
+        i = line.indexOf('§', i + 2)
+    }
+    return color + styles
 }
 
 const val LABEL_GAP = 4
@@ -137,7 +157,7 @@ fun Switch(checked: Boolean, onClick: (() -> Unit)? = null): UiNode {
                 graphics.roundedRectClipped(x, y, right, bottom, x, y, edge, bottom, GuiTheme.accent.hoverTint(hover.value), SWITCH_CORNERS)
             }
         }.size(SWITCH_WIDTH, SWITCH_HEIGHT)
-        Canvas { graphics -> graphics.fill(x + 2, y + 2, right - 2, bottom - 2, Colors.WHITE.rgba) }
+        Canvas { graphics -> graphics.circle(x + SWITCH_HEIGHT / 2, y + SWITCH_HEIGHT / 2, KNOB_RADIUS, Colors.WHITE.rgba) }
             .size(SWITCH_HEIGHT)
             .offset(x = { ((SWITCH_WIDTH - SWITCH_HEIGHT).toFloat() * on.value).roundToInt() })
     }
@@ -185,6 +205,7 @@ fun Icon(
     size: Int,
     hovered: (() -> Boolean)? = null,
     rotation: () -> Float = { 0f },
+    onRightClick: (() -> Unit)? = null,
     onClick: (() -> Unit)? = null
 ): UiNode {
     val pointer = remember { InteractionSource() }
@@ -199,7 +220,7 @@ fun Icon(
         pose.translate(-half, -half)
         graphics.roundedTexture(0, 0, size, size, texture)
         pose.popMatrix()
-    }.clickable(onClick = onClick).size(size).hoverable(pointer)
+    }.clickable(onRightClick = onRightClick, onClick = onClick).size(size).hoverable(pointer)
 }
 
 @Composable
@@ -211,11 +232,10 @@ fun TextBox(
     centered: Boolean = false,
     radius: Float = GuiTheme.RADIUS,
     filter: (String) -> String = { it },
-    focusRequester: FocusRequester? = null,
-    sanitize: (String) -> String = { it }
+    focusRequester: FocusRequester? = null
 ): UiNode {
     var typing by remember { mutableStateOf(false) }
-    val field = TextInput(value, onValueChange, maxLength, centered, filter, focusRequester, onFocusChanged = { typing = it }, sanitize = sanitize)
+    val field = TextInput(value, onValueChange, maxLength, centered, filter, focusRequester, onFocusChanged = { typing = it })
     return field.outlined(radius).drawBehind { graphics ->
         if (placeholder.isEmpty() || value.isNotEmpty() || typing) return@drawBehind
         val textX = if (centered) x + width / 2 - mc.font.width(placeholder) / 2 else x + 4
@@ -231,4 +251,4 @@ private const val PRESS_SHRINK = 0.06f
 private const val ICON_GROW = 0.15f
 private const val BUBBLE_WRAP = 200
 private const val BUBBLE_PAD = 8
-private val SWITCH_CORNERS = Corners(0f)
+private val SWITCH_CORNERS = Corners(SWITCH_HEIGHT / 2f)

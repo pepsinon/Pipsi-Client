@@ -34,6 +34,7 @@ public final class NameTagReplay {
    private static final Matrix3f SCRATCH_DELTA = new Matrix3f();
    private static @Nullable ArrayList<NameTagReplay.Part> capturing;
    private static NameTagReplay.@Nullable Entry capturingEntry;
+   private static boolean capturingDeterministic;
    private static float captureX;
    private static float captureY;
    private static float captureZ;
@@ -140,6 +141,7 @@ public final class NameTagReplay {
             CAPTURE_BUFFER.clear();
             capturing = CAPTURE_BUFFER;
             capturingEntry = entry;
+            capturingDeterministic = useLayouts && layout.text != null && !StateVerifier.active;
             captureX = x;
             captureY = y;
             captureZ = z;
@@ -159,11 +161,26 @@ public final class NameTagReplay {
          }
       }
 
+      // Capture immediately on reset (frame 1) so camera rotation on frame 2 never locks nametags in SEEN forever.
       entry.reset(pose, light, mode);
       built++;
       clearIfastIfDirty(glyphRenderer);
+      CAPTURE_BUFFER.clear();
+      capturing = CAPTURE_BUFFER;
+      capturingEntry = entry;
+      capturingDeterministic = useLayouts && layout.text != null && !StateVerifier.active;
+      captureX = pose.m30();
+      captureY = pose.m31();
+      captureZ = pose.m32();
+      failed = false;
+      pendingBuilder = null;
+      pendingType = null;
       if (useLayouts && layout.text != null) {
-         layout.text.visit(glyphRenderer);
+         try {
+            layout.text.visit(glyphRenderer);
+         } finally {
+            finishVisit();
+         }
          return true;
       }
       return false;
@@ -172,8 +189,10 @@ public final class NameTagReplay {
    public static void finishVisit() {
       ArrayList<NameTagReplay.Part> parts = capturing;
       NameTagReplay.Entry entry = capturingEntry;
+      boolean deterministic = capturingDeterministic;
       capturing = null;
       capturingEntry = null;
+      capturingDeterministic = false;
       pendingBuilder = null;
       pendingType = null;
       if (parts == null || entry == null) {
@@ -198,7 +217,9 @@ public final class NameTagReplay {
          );
       }
 
-      VertexReplay.Status nextStatus = same
+      // Non-scrambled TextLayoutCache layouts produce deterministic glyph geometry -> promote SEEN directly to READY
+      // on frame 1 with invLinear computed so camera rotation on frame 2 replays immediately instead of missing forever.
+      VertexReplay.Status nextStatus = (same || (deterministic && entry.status == VertexReplay.Status.SEEN))
          ? VertexReplay.Status.READY
          : (entry.status == VertexReplay.Status.SEEN ? VertexReplay.Status.CHECKING : VertexReplay.Status.ANIMATED);
       entry.status = nextStatus;
@@ -212,8 +233,12 @@ public final class NameTagReplay {
          entry.z = captureZ;
          if (nextStatus == VertexReplay.Status.READY || nextStatus == VertexReplay.Status.CHECKING) {
             entry.computeInverse();
+            if (nextStatus == VertexReplay.Status.READY && entry.firstReadyNs == 0L) {
+               entry.firstReadyNs = TextLayoutCache.frameNowNs();
+            }
          } else {
             entry.hasInverse = false;
+            entry.firstReadyNs = 0L;
          }
       }
       parts.clear();
@@ -487,6 +512,7 @@ public final class NameTagReplay {
       private @Nullable List<NameTagReplay.Part> parts;
       private HologramGpuBatchManager.@Nullable HologramMesh gpuMesh;
       private boolean gpuFailed;
+      private long firstReadyNs;
 
       void retireGpu() {
          if (this.gpuMesh != null) {
@@ -494,6 +520,7 @@ public final class NameTagReplay {
             this.gpuMesh = null;
          }
          this.gpuFailed = false;
+         this.firstReadyNs = 0L;
       }
 
       private boolean matchesBase(int light, DisplayMode mode) {
@@ -547,6 +574,12 @@ public final class NameTagReplay {
       }
    }
 
+   static final long GPU_SETTLE_NS = 250_000_000L;
+
+   static boolean isSettledForGpu(long firstReadyNs, long nowNs) {
+      return firstReadyNs != 0L && nowNs - firstReadyNs >= GPU_SETTLE_NS;
+   }
+
    private static boolean tryGpuReplay(
       NameTagReplay.Entry entry, float targetX, float targetY, float targetZ, @Nullable Matrix3f delta
    ) {
@@ -555,6 +588,9 @@ public final class NameTagReplay {
       }
       HologramGpuBatchManager.HologramMesh mesh = entry.gpuMesh;
       if (mesh == null || mesh.isRetired()) {
+         if (!isSettledForGpu(entry.firstReadyNs, TextLayoutCache.frameNowNs())) {
+            return false;
+         }
          List<NameTagReplay.Part> parts = entry.parts;
          if (parts == null || parts.isEmpty()) {
             entry.gpuFailed = true;

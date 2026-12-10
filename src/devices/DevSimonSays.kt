@@ -19,23 +19,19 @@ import net.minecraft.world.level.block.ButtonBlock
 import net.minecraft.world.level.block.state.properties.BlockStateProperties
 import net.minecraft.world.phys.AABB
 
-/** Simon Says: boxes the buttons to press from the solver's answer ([com.engineerclient.practice.SimonSaysTracker]), blocks wrong ones, announces rounds. */
 object DevSimonSays {
     private val startButton = BlockPos(110, 121, 91)
     const val BUTTONS_X = 110
     const val LAMPS_X = 111
 
     fun onBoard(pos: BlockPos, x: Int = BUTTONS_X) = pos.x == x && pos.y in 120..123 && pos.z in 92..95
-    /** The lamps of the round being put in, in order (the solver's answer), and how many are pressed. */
     val clickInOrder = ArrayList<BlockPos>()
     var clickNeeded = 0
     private var startClickCounter = 0
-    /** Before the device's buttons first come up: the start button may be spammed only then; a fail's restart arms it again. */
+    // pre-first-buttons phase: start button spammable only now; fail's restart re-arms
     private var firstPhase = true
-    /** The device is waiting for a start press: not started yet, or failed. */
     private var stopped = true
 
-    /** The buttons went with no new round showing: a fail (or the device done). */
     fun deviceStopped() { stopped = true }
 
     fun install() {
@@ -44,7 +40,7 @@ object DevSimonSays {
         on<BlockUpdateEvent> {
             if (!Devices.simonSaysOn || !Devices.blockWrongStart) return@on
             if (pos == startButton) {
-                // Only a press that starts a new attempt arms it; a start press on a running device is itself a fail.
+                // only a press starting new attempt arms it; start press on running device = fail
                 if (stopped && updated.block is ButtonBlock && updated.getValue(BlockStateProperties.POWERED)) { firstPhase = true; stopped = false }
             } else if (onBoard(pos) && updated.block is ButtonBlock && old.block !is ButtonBlock) {
                 stopped = false
@@ -85,7 +81,7 @@ object DevSimonSays {
                 drawStyledBox(AABB(x + 0.05, y + 0.37, z + 0.3, x - 0.15, y + 0.63, z + 0.7), color, Devices.ssStyle, true)
             }
         }
-        SubscribeWhile.add(this, ::reset, {}) { Devices.simonSaysOn }
+        SubscribeWhile.add(this, ::reset, {}) { Devices.simonSaysOn && com.engineerclient.terminals.P3Terminals.inF7Boss() }
     }
 
     private fun reset() { clickInOrder.clear(); clickNeeded = 0; startClickCounter = 0; firstPhase = true; stopped = true }

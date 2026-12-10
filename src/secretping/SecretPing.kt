@@ -1,5 +1,11 @@
 package com.engineerclient.secretping
 
+import com.adm.clickgui.settings.RenderableSetting.Companion.withDependency
+import com.engineerclient.early.EarlyClick
+import com.engineerclient.early.Sent
+import net.minecraft.world.level.EmptyBlockGetter
+import net.minecraft.world.phys.shapes.Shapes
+import net.minecraft.world.phys.shapes.VoxelShape
 import com.engineerclient.EngineerClient
 import com.engineerclient.EngineerClient.mc
 import com.engineerclient.dungeon.SecretWaypoints
@@ -70,11 +76,12 @@ object SecretPing : Module(
     key = null,
 ) {
     private val earlySpawns by BooleanSetting("Early Secret Spawns", true, desc = "An ender chest or a skeleton skull where a chest or essence is about to come. You can't click it until the real one is there.")
+    private val earlyClicks by BooleanSetting("§cClick Spawns Early", false, desc = "§cBan risk: a click on an early chest or essence is held and lands as it spawns.").withDependency { earlySpawns }
+    private val earlyPickup by BooleanSetting("Early Item Pickup", true, desc = "Secret items fly to you as Hypixel takes them, not a ping later.")
     private val interact by BooleanSetting("50 Ping Interact", true, desc = "Chests, levers and essence look and sound clicked after 50 ms, whatever your ping.")
     private val boomSound by BooleanSetting("0 Ping Superboom Sound", true, desc = "Superboom TNT booms as you click. Silent if Sounds mutes it.")
 
-    /** A secret that hasn't come yet, and what stands in for it. */
-    private class Spawn(val room: DungeonRoom, val pos: BlockPos, val watch: SpawnWatch, val look: BlockEntityRenderState)
+    private class Spawn(val room: DungeonRoom, val pos: BlockPos, val watch: SpawnWatch, val look: BlockEntityRenderState, val reach: Int?, val shape: VoxelShape)
 
     private class Target(val kind: ClickEcho.Kind, val locked: Boolean, val lever: BlockPos?)
 
@@ -94,7 +101,30 @@ object SecretPing : Module(
     private var anyComing = false
     private var tick = 0
 
+    val earlyPickupOn get() = enabled && earlyPickup
+
+    private val CHEST_SHAPE: VoxelShape by lazy { Blocks.CHEST.defaultBlockState().getShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO) }
+
+    // Hypixel places approach secret the tick you're in reach: click sent 1t later lands after it
+    private const val TICK_NS = 50_000_000L
+
+    private val early = object : EarlyClick.Spots {
+        override fun spots(out: MutableMap<BlockPos, VoxelShape>) {
+            if (!SecretPing.enabled || !earlySpawns || !earlyClicks || !DungeonUtils.inClear) return
+            val level = mc.level ?: return
+            for (s in spawns) if (s.reach != null && s.watch.coming && empty(level, s.pos)) out[s.pos] = s.shape
+        }
+
+        override fun sendAt(pos: BlockPos): Long? {
+            val level = mc.level ?: return null
+            val s = spawns.firstOrNull { it.pos == pos }
+            if (s == null || !empty(level, pos)) return 0L
+            return Sent.arrived(pos.x, pos.y, pos.z, s.reach ?: return null)?.plus(TICK_NS)
+        }
+    }
+
     init {
+        EarlyClick.add(early)
         on<LevelEvent.Load> { reset() }
 
         on<TickEvent.End> {
@@ -168,7 +198,7 @@ object SecretPing : Module(
         anyComing = false
     }
 
-    /** Nothing spawns before the run; one joined halfway has its time in the tab list. */
+    // nothing spawns pre-run; joined mid-run -> run time in tab list
     private fun hasStarted(): Boolean {
         if (!started) started = DungeonUtils.clockRunning
         return started
@@ -189,7 +219,8 @@ object SecretPing : Module(
                 targets[pos] = Target(kind, site.type == SecretType.LOCKED_CHEST, site.lever?.let(at::world))
                 if (site.spawn != SecretSpawn.APPROACH && site.spawn != SecretSpawn.DISCOVERY) continue
                 val reach = if (site.spawn == SecretSpawn.APPROACH) site.radius?.toInt() ?: continue else null
-                spawns += Spawn(room, pos, SpawnWatch(pos.x, pos.y, pos.z, reach), look(site, at.rot.ordinal, pos) ?: continue)
+                val shape = if (kind == ClickEcho.Kind.CHEST) CHEST_SHAPE else Shapes.block()
+                spawns += Spawn(room, pos, SpawnWatch(pos.x, pos.y, pos.z, reach), look(site, at.rot.ordinal, pos) ?: continue, reach, shape)
             }
             for (lever in at.levers) targets[at.world(lever.pos)] = Target(ClickEcho.Kind.LEVER, false, null)
         }
@@ -212,7 +243,7 @@ object SecretPing : Module(
         return state
     }
 
-    /** Optional OBE compatibility: attaches a forced-entity dummy BlockEntity to synthetic states so OBE doesn't NPE. */
+    // optional OBE compat: OBE NPEs on synthetic states w/o BlockEntity -> attach forced-entity dummy
     private object ObeCompat {
         private val setBlockEntity: MethodHandle?
         private val dummyChest: EnderChestBlockEntity?
@@ -251,7 +282,7 @@ object SecretPing : Module(
         }
     }
 
-    /** What stands where a secret hasn't come yet: air or iron bars. */
+    // pre-spawn placeholder: air or iron bars
     private fun empty(level: ClientLevel, pos: BlockPos): Boolean {
         val state = level.getBlockState(pos)
         return state.isAir || state.block === Blocks.IRON_BARS
@@ -285,7 +316,7 @@ object SecretPing : Module(
         return state.block === Blocks.LEVER && state.getValue(LeverBlock.POWERED)
     }
 
-    /** Sneaking with an item leaves a lever as it was, and a shortbow's shot takes the click. */
+    // sneaking w/ item leaves lever unchanged; shortbow shot consumes click
     private fun handPullsLever(): Boolean {
         val p = mc.player ?: return false
         if (p.isShiftKeyDown && !(p.mainHandItem.isEmpty && p.offhandItem.isEmpty)) return false
@@ -297,7 +328,7 @@ object SecretPing : Module(
         return Zpew.ACTS.containsMatchIn(BuiltInRegistries.BLOCK.getKey(block).path)
     }
 
-    /** It goes off in front of the face you click, with either button. */
+    // explodes in front of clicked face, either button
     private fun boom(clicked: BlockPos, face: Direction) {
         if (!boomSound || !DungeonUtils.inDungeons) return
         val id = mc.player?.mainHandItem?.itemId
@@ -331,7 +362,7 @@ object SecretPing : Module(
     private fun play(level: ClientLevel, pos: BlockPos, sound: SoundEvent, volume: Float, pitch: Float) =
         level.playLocalSound(pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, sound, SoundSource.BLOCKS, volume, pitch, false)
 
-    /** The server answers every use with the block, so only a chest's lid has to be shut here. */
+    // server answers every use w/ block -> only chest lid must be shut here
     private fun takeBack(c: ClickEcho.Click, level: ClientLevel) {
         if (c.kind == ClickEcho.Kind.CHEST) level.blockEvent(BlockPos(c.x, c.y, c.z), Blocks.CHEST, 1, 0)
     }

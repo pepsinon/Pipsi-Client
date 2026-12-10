@@ -6,17 +6,39 @@ import com.adm.events.SetSlotEvent
 import com.adm.events.core.EventBus
 import com.adm.events.core.on
 import com.adm.events.core.onReceive
+import com.adm.utils.lore
 import com.adm.utils.loreString
+import com.adm.utils.noControlCodes
 import com.adm.utils.skyblock.LocationUtils
+import com.engineerclient.p3sim.P3Sim
+import com.engineerclient.terminals.ContainerContentsEvent
 import net.minecraft.network.chat.Component
 import net.minecraft.network.chat.FormattedText
 import net.minecraft.network.chat.Style
 import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket
+import net.minecraft.world.item.ItemStack
 import java.util.Optional
 
-/** The pet you have out, whichever features are on. */
+// Loadout equip swaps pet w/o naming it in chat -> each loadout's pet read from its lore in Loadouts menu.
+internal class LoadoutPets {
+    private val pets = HashMap<String, String>()
+
+    fun see(item: ItemStack) {
+        val line = item.lore.firstOrNull { it.string.noControlCodes.startsWith("Pet: ") } ?: return
+        val loadout = item.hoverName.string.noControlCodes.trim()
+        val pet = ActivePet.petIn(line)
+        if (pet == null) pets.remove(loadout) else pets[loadout] = pet
+    }
+
+    fun equipped(message: String): String? =
+        if (message.startsWith("You equipped ") && message.endsWith("!")) pets[message.substring(13, message.length - 1).trim()] else null
+
+    companion object {
+        const val WORN_SLOT = 21
+    }
+}
+
 object ActivePet {
-    /** With its colours and level when known, like "§7[Lvl 100] §6Golden Dragon"; null for none, or none seen yet. */
     @Volatile var name: String? = null
         private set(value) {
             field = value
@@ -26,6 +48,8 @@ object ActivePet {
     private val autopet = Regex("^Autopet equipped your \\[Lvl (\\d+)] (.+?)!(?: VIEW RULE)?$")
     private val summoned = Regex("^You summoned your (.+?)!$")
     private val despawned = Regex("^You despawned your (.+?)!$")
+
+    private val loadouts = LoadoutPets()
 
     fun register() {
         on<MessageEvent.Chat> {
@@ -40,16 +64,26 @@ object ActivePet {
                 name = colored(component, m.groupValues[1])
                 return@on
             }
-            if (message.startsWith("You despawned your ") && despawned.matches(message)) name = null
+            if (message.startsWith("You despawned your ") && despawned.matches(message)) {
+                name = null
+                return@on
+            }
+            if (!P3Sim.inSim) loadouts.equipped(message)?.let { name = it }
         }
 
         on<SetSlotEvent> {
             if (slotIndex >= menu.slots.size - 36) return@on
             val title = mc.gui.screen()?.title?.string ?: return@on
+            if (title.endsWith("Loadouts")) return@on loadoutSlot(slotIndex, itemStack)
             if (title.startsWith("Pets") && itemStack.loreString.any { "Click to despawn" in it }) name = itemStack.hoverName.legacy()
         }
 
-        // The tab list's Pet widget line, " [Lvl 100] Golden Dragon", gives the pet and its level without a summon.
+        on<ContainerContentsEvent> {
+            if (mc.gui.screen()?.title?.string?.endsWith("Loadouts") != true) return@on
+            for (i in 0 until menu.slots.size - 36) loadoutSlot(i, menu.slots[i].item)
+        }
+
+        // Tab Pet widget line " [Lvl 100] Golden Dragon" gives pet+level w/o a summon.
         onReceive<ClientboundPlayerInfoUpdatePacket> {
             if (!LocationUtils.isInSkyblock || !actions().contains(ClientboundPlayerInfoUpdatePacket.Action.UPDATE_DISPLAY_NAME)) return@onReceive
             for (entry in entries()) {
@@ -62,14 +96,24 @@ object ActivePet {
         EventBus.subscribe(this)
     }
 
+    private fun loadoutSlot(slot: Int, item: ItemStack) {
+        if (item.isEmpty || P3Sim.inSim) return
+        if (slot == LoadoutPets.WORN_SLOT) name = petIn(item.hoverName) else loadouts.see(item)
+    }
+
+    internal fun petIn(line: Component): String? {
+        val text = line.legacy()
+        val at = text.indexOf("[Lvl ")
+        return if (at < 0) null else "§7" + text.substring(at)
+    }
+
     private val RGB = intArrayOf(
         0x000000, 0x0000AA, 0x00AA00, 0x00AAAA, 0xAA0000, 0xAA00AA, 0xFFAA00, 0xAAAAAA,
         0x555555, 0x5555FF, 0x55FF55, 0x55FFFF, 0xFF5555, 0xFF55FF, 0xFFFF55, 0xFFFFFF,
     )
 
-    /** [name] with the colour it has in [component]. */
     private fun colored(component: Component, name: String): String {
-        // The colour comes either as the style or as § codes inside the text
+        // colour = style or § codes in text
         val plain = StringBuilder()
         val codes = ArrayList<String>()
         component.visit(FormattedText.StyledContentConsumer<Unit> { style, piece ->

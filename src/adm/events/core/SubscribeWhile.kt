@@ -1,26 +1,24 @@
 package com.adm.events.core
 
-/** Keeps add-on listeners on the bus only while they can act; checked again whenever a module or a switch changes. */
+// Subscriber on EventBus only while want(); re-evaluated on every changed() (any module/setting toggle).
 object SubscribeWhile {
     private class Gate(val subscriber: Any, val off: (() -> Unit)?, val want: () -> Boolean, val on: (() -> Unit)? = null)
 
     private val gates = ArrayList<Gate>()
     private val watchers = ArrayList<() -> Unit>()
 
-    /** [off] runs when [subscriber] leaves the bus, to drop state its listeners would have cleared. */
     fun add(subscriber: Any, off: (() -> Unit)? = null, want: () -> Boolean) {
         val gate = Gate(subscriber, off, want)
         gates += gate
         update(gate)
     }
 
-    /** [action] runs now and whenever a module or a switch changes, to recompute flags read every frame. */
+    // Runs now + on every changed(); for recomputing flags read per frame.
     fun watch(action: () -> Unit) {
         watchers += action
         action()
     }
 
-    /** [on] runs when [subscriber] joins the bus, [off] when it leaves. */
     fun add(subscriber: Any, on: () -> Unit, off: () -> Unit, want: () -> Boolean) {
         val gate = Gate(subscriber, off, want, on)
         gates += gate

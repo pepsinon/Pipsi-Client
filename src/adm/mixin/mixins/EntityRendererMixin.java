@@ -21,18 +21,11 @@ public abstract class EntityRendererMixin<T extends Entity> {
 
     @ModifyReturnValue(method = "shouldRender", at = @At("RETURN"))
     private boolean onRender(boolean shown, T entity, Frustum culler, double camX, double camY, double camZ, float partialTicks) {
-        // Legit Zpew: your own model is drawn where the camera is, never culled from its old spot.
+        // legit Zpew: own model drawn at camera, never culled from old pos
         if (entity == Minecraft.getInstance().player && Zpew.cameraPos() != null) return true;
         if (!shown) return false;
 
-        return !(shouldHideDeadEntity(entity) ||
-                PuzzleSolvers.shouldHideBlaze(entity) ||
-                com.adm.features.impl.boss.LividSolver.hidesWrong(entity) ||
-                Highlight.hidesTag(entity) ||
-                com.engineerclient.render.ScoreboardNametags.hidesMobDialogue(entity) ||
-                com.engineerclient.render.Visibility.hidesDamageNumber(entity) ||
-                !Visibility.INSTANCE.shouldRenderPlayer(entity) ||
-                shouldHideDyingArmorStand(entity));
+        return !com.engineerclient.culling.EntityVisibilityBridge.shouldHideForRenderer(entity);
     }
 
     @ModifyReturnValue(method = "getNameTag", at = @At("RETURN"))

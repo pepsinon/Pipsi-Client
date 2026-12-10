@@ -3,18 +3,9 @@ package com.engineerclient.splits
 import com.adm.utils.skyblock.SplitsGroup
 import com.adm.utils.skyblock.SplitsManager
 
-/**
- * The P3 Sim's run in ADM's Splits. The sim starts partway (P1, P2, P3, a section, the core, P4),
- * so the lines before it (Mort, the Watcher, ...) never come and ADM would show nothing. The run is
- * started directly, the starting phase's split gets its time, and every split before it is filled in
- * backwards as its Pace target ([target]: the Engineer look's F7 boxes, a blank one the ADM PB,
- * neither the dark green time). On Hypixel the earlier rows would hold that run's real times, which
- * the sim cannot know; Pace targets stand in for them rather than blank rows, which would also make
- * the next "took" line and the split lengths wrong.
- *
- * ADM keeps each split as the moment (clock and its tick count) its line came; a split's length is
- * the next one's moment minus its own. Its PBs are never saved in the sim (PersonalBestSimMixin).
- */
+// Sim starts partway (P1/P2/P3/section/core/P4) -> Mort/Watcher lines never come. Run started directly; starting split timed; earlier splits
+// filled backwards w/ Pace targets (Engineer F7 boxes, blank -> ADM PB, neither -> dark green time): real times unknowable, blanks break next
+// "took" line + split lengths. ADM split = moment (clock + tick) its line came; length = next - own. PBs never saved in sim (PersonalBestSimMixin).
 object SimSplits {
     private val groupField = runCatching { SplitsManager::class.java.getDeclaredField("currentSplits").apply { isAccessible = true } }.getOrNull()
     private val ticksField = runCatching { SplitsManager::class.java.getDeclaredField("tickCounter").apply { isAccessible = true } }.getOrNull()
@@ -38,10 +29,8 @@ object SimSplits {
         GOLDOR to SplitTracker.GOLDOR, NECRON to SplitTracker.NECRON,
     )
 
-    /** ADM's name for one of our split labels. */
     fun coreName(ours: String): String? = OURS.entries.firstOrNull { it.value == ours }?.key
 
-    /** How long [coreName] counts as before the sim's start: its Pace target, as ms. */
     fun target(coreName: String): Long =
         SplitsLook.f7Target(coreName)?.let { (it * 1000).toLong() }
             ?: OURS[coreName]?.let { SplitPace.ref(it)?.ms } ?: 0L
@@ -53,19 +42,13 @@ object SimSplits {
     private var needStart = false
     private var startTries = 0
 
-    /** ADM's run starts as its "Starting in 1 second." line would (nothing is said in chat: Hypixel's P3 has no such line). */
+    // = ADM's "Starting in 1 second." trigger, but silent: Hypixel P3 has no such line.
     private fun startCoreRun(): Boolean {
         runCatching { startRunMethod?.invoke(SplitsManager) }
         return group()?.splits?.isNotEmpty() == true
     }
 
-    /**
-     * The sim starting at [coreName]'s split (client thread). ADM's run is started directly (its own
-     * trigger is the dungeon's "Starting in 1 second." line, which would show in chat), and the
-     * starting split takes its moment now, [headMs] ago (an S2-S4 start or the lead-in, no line of its
-     * own comes). Set at once, so no later line of ADM's is timed against a split with no time (its
-     * "took" lines would print ~1.79e9 s) and its HUD shows rows through the lead-in as Hypixel's does.
-     */
+    // Client thread. Starting split stamped now - headMs (S2-S4 / lead-in: no own line). Set at once so later ADM lines never time against an empty split ("took" ~1.79e9 s).
     fun start(coreName: String, headMs: Long = 0) {
         pending = coreName
         this.headMs = headMs
@@ -74,22 +57,18 @@ object SimSplits {
         tick()
     }
 
-    /**
-     * The sim's Stop: ADM's run gone, as a world load leaves it (no rows, no clock), and a start
-     * still waiting on it dropped.
-     */
+    // Stop: clear ADM run like world load (no rows/clock); drop pending start.
     fun stop() {
         pending = null
         needStart = false
         runCatching { groupField?.set(null, SplitsGroup(emptyList(), null)) }
     }
 
-    /** Every client tick: starts ADM's run once it can (the dungeon bridge up), and fills it in. */
     fun tick() {
         val name = pending ?: return
         if (needStart) {
             if (!startCoreRun()) {
-                // Left the sim, or ADM never takes the run: a later real run mustn't be started by it.
+                // Left sim or ADM never takes run: don't let it start a later real run.
                 if (++startTries > 40 || !com.engineerclient.p3sim.P3Sim.inSim) { pending = null; needStart = false }
                 return
             }

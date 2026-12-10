@@ -11,12 +11,8 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/**
- * Splits {@link Hud#extractRenderState} into 4 event-driven / capped offscreen layers while keeping
- * camera overlays, crosshair, tab list, subtitles, live dungeon map markers, and held hands 100% live.
- * Priority 1100 wraps strictly OUTSIDE Fabric API's {@code HudMixin} (priority 1000) so Fabric's
- * {@code RootLayer} callbacks are gated by our layer routing instead of running on every capture pass.
- */
+// splits Hud.extractRenderState into 4 event-driven/capped offscreen layers; camera overlays, crosshair, tab, subtitles,
+// live map markers, hands stay live. priority 1100 wraps outside Fabric HudMixin (1000) -> RootLayer callbacks gated by our routing
 @Mixin(value = Hud.class, priority = 1100)
 abstract class HudRetainedCacheMixin {
    @Inject(method = "extractRenderState", at = @At("HEAD"))
@@ -76,8 +72,13 @@ abstract class HudRetainedCacheMixin {
          graphics.nextStratum();
          RetainedHudCache.blitLayer(RetainedHudCache.LAYER_THIRD_PARTY_MOD_HUDS, graphics);
          graphics.nextStratum();
+         com.engineerclient.hud.EngineerHudCache.drawOverlays(graphics);
+         graphics.nextStratum();
+         RetainedHudCache.blitEngineerStaticLayer(graphics);
+         graphics.nextStratum();
+         RetainedHudCache.blitEngineerSlowLayer(graphics);
+         graphics.nextStratum();
          RetainedHudCache.blitLayer(RetainedHudCache.LAYER_ENGINEER_HUDS, graphics);
-         com.engineerclient.hud.EngineerHudCache.renderLiveMapPlayers(graphics);
       }
    }
 

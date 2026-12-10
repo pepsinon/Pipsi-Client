@@ -30,10 +30,7 @@ import net.minecraft.world.item.component.ResolvableProfile;
 import net.minecraft.world.level.Level;
 import org.jspecify.annotations.Nullable;
 
-/**
- * Caches resolved {@link TrackingItemStackRenderState}s for GUI/HUD items so chests, terminals,
- * inventories, and hotbars do not re-run {@code ItemModelResolver.updateForTopItem} every frame.
- */
+// caches TrackingItemStackRenderState so GUI/HUD items skip ItemModelResolver.updateForTopItem per frame
 public final class GuiItemCache {
    private static final int MAX_SHARED_ENTRIES = 512;
    private static final WeakHashMap<ItemStack, InstanceEntry> INSTANCE_CACHE = new WeakHashMap<>(256);
@@ -120,7 +117,9 @@ public final class GuiItemCache {
       TrackingItemStackRenderState resolved = new TrackingItemStackRenderState();
       mc.getItemModelResolver().updateForTopItem(resolved, stack, ItemDisplayContext.GUI, level, entity, seed);
       misses++;
-      if (!resolved.isAnimated()) {
+      // Cache resolved item layers even for foil / Polydium-baked animated sprites (clocks/compasses/active-use items
+      // are already excluded by isCacheable(); foil & sprite animation run later in GuiRenderer, not updateForTopItem).
+      if (!resolved.isOversizedInGui()) {
          ItemStack snap = stack.copyWithCount(1);
          SHARED_CACHE.put(new Key(hash, seed, hasEntity, includeCustomData, snap), resolved);
          recordInstance(stack, inst, item, comps, version, seed, hasEntity, resolved);
@@ -184,6 +183,10 @@ public final class GuiItemCache {
          || type == DataComponents.TOOLTIP_STYLE
          || type == DataComponents.VILLAGER_FOOD
          || (!includeCustomData && (type == DataComponents.CUSTOM_DATA || type == DataComponents.CUSTOM_NAME || type == DataComponents.ITEM_NAME));
+   }
+
+   public static int visualFingerprint(ItemStack stack) {
+      return visualHash(stack, customDataAffectsModels);
    }
 
    private static int visualHash(ItemStack stack, boolean includeCustomData) {
@@ -303,10 +306,7 @@ public final class GuiItemCache {
       return profile == null || mc.playerSkinRenderCache().lookup(profile).isDone();
    }
 
-   /**
-    * Two-slot per-ItemStack cache so an item rendered in both hotbar (entity=player, seed=slot)
-    * and a mod HUD (entity=null, seed=0) hits in O(1) without ping-ponging into SHARED_CACHE.
-    */
+   // 2 slots: hotbar (entity=player, seed=slot) + mod HUD (entity=null, seed=0) both hit O(1), no SHARED_CACHE ping-pong
    public static final class InstanceEntry {
       final Item item;
       final DataComponentMap components;

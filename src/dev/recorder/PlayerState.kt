@@ -4,46 +4,33 @@ import com.devgineerclient.DevgineerClient
 import net.minecraft.client.player.LocalPlayer
 import net.minecraft.world.item.ItemStack
 
-/**
- * The local player, every tick, at full precision: the `me` line (position, last position, every
- * rotation, motion, collisions, inputs, item use, swing, health, food, xp, abilities, camera, keys
- * held), `effects`, the inventory (`inv`, changed slots only) and item cooldowns (`cd`).
- *
- * The me line is written every tick and never deduplicated: an unchanged line is information too
- * (the player stood still that tick), and doubles and floats keep their exact value, so a mod can be built
- * against the very numbers the client had. The key map is the one exception: every key mapping's
- * state is a big, mostly constant object, so it rides along only when it changed (and in keyframes).
- *
- * Runs on the game thread from [DungeonRecorder]'s tick, after `Rec.tick++`, so items are frozen
- * into strings where they live. Gated by the module's "Client State" setting ([enabled]).
- */
+// Lines: `me` (pos, last pos, rotations, motion, collisions, input, item use, swing, health, food, xp, abilities, camera, keys),
+// `effects`, `inv` (changed slots), `cd`. `me` every tick, never deduped (unchanged = info), exact doubles/floats; key map only
+// on change + keyframes. Game thread from DungeonRecorder tick after Rec.tick++. Gated by "Client State" (enabled).
 object PlayerState {
 
-    /** The module's "Client State" setting, pushed in by [DungeonRecorder]. */
     @Volatile var enabled = true
 
     private val slots = SlotTracker<ItemStack>(ItemStack::matches, ItemStack::copy)
-    /** The session the trackers belong to; a new one starts them over. */
+    // New session resets trackers.
     private var forSession: Any? = null
     private var loggedFailure = false
-    /** Percent left per slot on cooldown last tick, to tell a restarted cooldown from one counting down. */
+    // % left per slot last tick: restarted vs counting-down cooldown.
     private val cdLeft = HashMap<Int, Float>()
     private var cdRestarts = 0
 
     fun install() {
-        // A keyframe holds the full inventory, effects, cooldowns and key map, so a reader starting
-        // there needs nothing before it.
+        // Keyframe self-contained: full inv, effects, cd, key map.
         Rec.onKeyframe("player") { _ -> if (enabled && Rec.active) DevgineerClient.mc.player?.let { full(it) } }
     }
 
-    /** One tick (game thread). */
     fun tick() {
         if (!enabled || !Rec.active) return
         val p = DevgineerClient.mc.player ?: return
         val s = Rec.session
         if (s !== forSession) { forSession = s; slots.reset() }
         guard("me") { me(p) }
-        // Deduplicated on what does not count down by itself, so a running effect or cooldown is not a line every tick.
+        // Dedup key excludes self-decrementing values -> running effect/cooldown isn't a line per tick.
         guard("effects") { val (e, key) = effects(p); if (Rec.changed("pl.effects", key)) Rec.emit("effects", "\"d\":$e") }
         guard("inv") { inventory(p) }
         guard("cd") { val (c, key) = cooldowns(p); if (Rec.changed("pl.cd", key)) Rec.emit("cd", "\"s\":$c") }
@@ -76,7 +63,7 @@ object PlayerState {
             sb.append("{\"item\":").append(RichJson.itemNow(p.useItem)).append(",\"left\":").append(p.useItemRemainingTicks)
                 .append(",\"hand\":").append(RecorderFiles.q(p.usedItemHand.name)).append('}')
         } else sb.append("null")
-        // 26.3: the swing lives in a SwingState; swingTime is its ticks since the start (0, not -1).
+        // 26.3: swing in SwingState; swingTime = ticks since start (0, not -1).
         val swing = (p as com.devgineerclient.mixin.RecLivingEntityAccessor).`dc$recSwingState`() as com.devgineerclient.mixin.RecSwingStateAccessor
         sb.append(",\"swing\":").append(p.isSwinging)
         sb.append(",\"swingArm\":").append(RecorderFiles.q(p.currentSwing?.hand?.name))
@@ -103,12 +90,10 @@ object PlayerState {
         sb.append(",\"slot\":").append(p.inventory.selectedSlot)
         val keys = keys()
         if (Rec.changed("pl.keys", keys)) sb.append(",\"keys\":").append(keys)
-        // The block being broken and the destroy progress the client keeps.
         sb.append(InputCapture.mineMembers())
         Rec.emit("me", sb.toString())
     }
 
-    /** Every key mapping's held state, by its name (`key.forward`, `key.attack`, ...; mods' too). */
     private fun keys(): String {
         val sb = StringBuilder(2048).append('{')
         var first = true
@@ -119,7 +104,7 @@ object PlayerState {
         return sb.append('}').toString()
     }
 
-    /** [[id, amplifier, duration, ambient, visible, showIcon]] (duration -1 = infinite), and its key with the end tick for the duration. */
+    // -> ([[id, amp, duration(-1 inf), ambient, visible, showIcon]], dedup key with end tick).
     private fun effects(p: LocalPlayer): Pair<String, String> {
         val sb = StringBuilder(128).append('[')
         val key = StringBuilder(128)
@@ -141,7 +126,7 @@ object PlayerState {
 
     private fun inventory(p: LocalPlayer) {
         val changed = slots.diff(stacks(p))
-        // The selected slot moving on its own is in `me`; here it goes along with slot changes.
+        // Selected slot alone is in `me`; here only alongside slot changes.
         if (changed.isEmpty()) return
         val sel = p.inventory.selectedSlot
         val inv = p.inventory
@@ -153,7 +138,7 @@ object PlayerState {
         Rec.emit("inv", sb.append(']').toString())
     }
 
-    /** [[slot, cooldown group, percent left]] for every stack on cooldown, and its key without the percent. */
+    // -> ([[slot, group, %left]], key without %).
     private fun cooldowns(p: LocalPlayer): Pair<String, String> {
         val cds = p.cooldowns
         val inv = p.inventory
@@ -177,7 +162,6 @@ object PlayerState {
         return sb.append(']').toString() to key.append('#').append(cdRestarts).toString()
     }
 
-    /** The keyframe set: every slot, effects and cooldowns tagged with the keyframe id; the key map with the next me line. */
     private fun full(p: LocalPlayer) {
         val kf = Rec.keyframeId
         guard("inv.full") {
@@ -190,7 +174,7 @@ object PlayerState {
         }
         guard("effects.full") { val (e, key) = effects(p); Rec.changed("pl.effects", key); Rec.emit("effects", "\"kf\":$kf,\"d\":$e") }
         guard("cd.full") { val (c, key) = cooldowns(p); Rec.changed("pl.cd", key); Rec.emit("cd", "\"kf\":$kf,\"s\":$c") }
-        // The key map goes out with this tick's me line (keyframes run just before it).
+        // Key map rides this tick's me line (keyframes run just before).
         Rec.changed("pl.keys", "")
     }
 
@@ -209,23 +193,16 @@ object PlayerState {
     private fun n(sb: StringBuilder, f: Float) = PacketJson.num(sb, f)
 }
 
-/**
- * Which inventory slots changed since the last look. Each slot is compared against a copy taken
- * when it last changed ([same] is [ItemStack.matches] in the game: item, count and components),
- * not by object identity, since stacks are often changed in place (a count going down keeps the
- * same object) and a fresh object with the same contents is no change. Game thread only.
- */
+// Compare by contents (same=ItemStack.matches) vs a copy, not identity: stacks mutate in place; fresh equal stack = no change. Game thread.
 class SlotTracker<T : Any>(private val same: (T, T) -> Boolean, private val copy: (T) -> T) {
     private var copies = ArrayList<T?>()
 
     fun reset() { copies = ArrayList() }
 
-    /** Remembers [now] without reporting anything (a full set was just written). */
     fun seed(now: List<T>) {
         copies = now.mapTo(ArrayList(now.size)) { copy(it) }
     }
 
-    /** The slots of [now] that differ from the last call (all of them the first time, or when the size changes). */
     fun diff(now: List<T>): List<Int> {
         if (now.size != copies.size) copies = ArrayList<T?>(now.size).also { l -> repeat(now.size) { l.add(null) } }
         val out = ArrayList<Int>(0)

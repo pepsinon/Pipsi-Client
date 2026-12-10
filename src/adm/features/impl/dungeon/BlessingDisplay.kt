@@ -62,7 +62,7 @@ object BlessingDisplay : Module(
         return out.toString()
     }
 
-    private val hud by HUD("Blessing Display", "Displays the current active blessings of the dungeon.", false) { example ->
+    private val hud by HUD(name, "Displays the current active blessings of the dungeon.", false) { example ->
         if (!example && !DungeonUtils.inDungeons) return@HUD 0 to 0
         var row = 0
         var width = 0

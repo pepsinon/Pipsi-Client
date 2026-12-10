@@ -25,17 +25,9 @@ import com.adm.utils.skyblock.LocationUtils
 import com.engineerclient.terminals.TerminalHandler
 import net.minecraft.core.registries.BuiltInRegistries
 
-/**
- * Odin's own event stream as `ev` lines: `{"k":"ev","e":Name,"thr":"main|net",
- * "cancelled"?,...}`. These are the moments Odin's features act on - a room entered, a secret
- * picked up, a terminal opened or clicked, the score changing - so a recording shows exactly when
- * Odin saw each one, not just the packets it came from.
- *
- * Odin's bus dispatches by the event's exact class, so every concrete class is registered on its
- * own. Every listener runs last (Int.MIN_VALUE) and also sees cancelled events, so "cancelled" is
- * the final verdict of every mod on the bus. Values are copied into the line on the thread that
- * posted the event; items through [RichJson.itemNow].
- */
+// Odin events as lines {"k":"ev","e":Name,"thr":"main"|"net","cancelled"?,...}: when Odin saw room/secret/terminal/score etc, not just packets.
+// Odin bus dispatches by exact class -> each concrete class registered. Listeners at Int.MIN_VALUE + see cancelled -> "cancelled" = all mods' final verdict.
+// Values copied on posting thread; items via RichJson.itemNow.
 object OdinEvents {
 
     fun install() {
@@ -124,7 +116,7 @@ object OdinEvents {
         EventBus.subscribe(this)
     }
 
-    /** One `ev` line, built here on the posting thread; a payload that throws keeps the line with an @error. */
+    // Built on posting thread; throwing payload keeps line w/ @error.
     private inline fun ev(name: String, cancelled: Boolean? = null, fill: OdinJs.() -> Unit) {
         if (!Rec.active) return
         DevgineerClient.safely("recorder odin event $name") {
@@ -151,7 +143,7 @@ object OdinEvents {
         j.arr("solution", t.solution.toList()) { out, x -> OdinJs.num(out, x) }
     }
 
-    /** A sent chat line or command: the text only with Typed Chat on; otherwise a command's root word, or a chat line's length. */
+    // Sent chat/command: full text only w/ Typed Chat; else command root word or chat line length.
     internal fun sent(j: OdinJs, text: String) {
         when {
             Rec.typedAllowed(text, text.startsWith("/")) -> j.s("text", text)

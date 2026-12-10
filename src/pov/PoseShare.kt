@@ -23,48 +23,30 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.ConcurrentHashMap
 
-/**
- * Pose sharing with the party, for Pose POV: through undonecoffee.com's relay (adr/src/pose.js), one room per Hypixel server.
- * Every game in a dungeon takes part (whether or not it has Pose POV on), but sends only while a party member is looking
- * (the leap menu open, or a leap in hand, ready for it): where you stand and look (and what you hold, and your swings),
- * the same for each teammate you can see who doesn't share for themselves (so one out of someone's range still shows if
- * you can see them), and ADM's solution to the terminal you have open. The relay passes it only to party members who
- * list you as you list them, by name and by the entity id Hypixel gave each in this run: never on screen and known only
- * to games in the run, so neither a stream of it nor knowing the server lets anyone pose as a teammate. No Mojang, no
- * accounts, nothing about you but that.
- *
- * Frames go to each teammate over Cloudflare's TURN when it's up ([TurnLink]: in at your nearest Cloudflare location, out at
- * theirs, nobody but Cloudflare seeing anyone's address), else through the relay.
- *
- * What arrives is never trusted past what it can show: names must be your own teammates, items are looked up by id (no
- * names, no components), and a terminal is only its type and the cells to click, inside that terminal's own grid and
- * no more of them than it can have; nothing a sender writes is shown as text but a muted teammate's auto messages, plain and never a
- * command ([com.engineerclient.party.PartyChat]).
- */
+// Pose POV sharing via undonecoffee.com relay (adr/src/pose.js), one room per Hypixel server. Every game in a dungeon joins (Pose POV on
+// or not) but sends only while a linked member watches (leap menu open / leap in hand): own pose+look+held+swings, visible teammates
+// not sharing themselves, ADM's solution for open terminal. Relay pairs members only on mutual listing by name + this run's entity id
+// (never on screen, only run's games know) -> stream/server knowledge can't impersonate. Frames per teammate via Cloudflare TURN
+// (TurnLink) when up, else relay. Incoming trusted only to what it can show: teammate names, items by id, terminal cells within
+// grid + cap; no sender text shown except muted teammate's auto msgs, plain, never a command (PartyChat).
 object PoseShare {
     private const val SITE = "undonecoffee.com"
     private const val TICK_NS = 50_000_000L
-    /** Look frames over TURN: one a frame at most, as often as this (the "Sharing FPS ❗" setting; 60 a second), each with the frame's look rather than the tick's. */
+    // TURN look frames: <=1/frame, this often ("Sharing FPS" setting; 60/s), frame's look not tick's
     @Volatile var frameNs = 16_666_666L
-    /**
-     * TURN kinds ([TurnLink]'s header): the relay's own numbers for the frames both carry (3 terminal, 4 closed, 7 and 8
-     * TermProgress, 13 EE Highlight), but rooms (the relay's 9) as [PoseWire.D_ROOMS], and its own: [PoseWire.D_TICK], [PoseWire.D_LOOK] and
-     * [PoseWire.D_ROUTE] (see [PoseWire]).
-     */
+    // TURN kinds (TurnLink header): relay's numbers for shared frames (3 terminal, 4 closed, 7/8 TermProgress, 13 EE Highlight); rooms
+    // (relay 9) as PoseWire.D_ROOMS; own: D_TICK, D_LOOK, D_ROUTE (PoseWire)
     private const val D_TICK = PoseWire.D_TICK
     private const val D_LOOK = PoseWire.D_LOOK
-    /**
-     * The kinds [shareExtra] frames can be, read by whoever registered for them ([onExtra]): the same number on the relay and
-     * over TURN, and taken by nothing else on either (TURN's 0-2 are [TurnLink]'s own, 3 and 4 terminals, 5 and 6 [shareReliable]'s, 9-12 [PoseWire]'s;
-     * the relay's 0-5 and 9 its own), below TURN's limit of 16.
-     */
+    // shareExtra kinds, same number on relay + TURN, read by onExtra registrants. taken: TURN 0-2 TurnLink, 3-4 terminals, 5-6
+    // shareReliable, 9-12 PoseWire; relay 0-5, 9. TURN max 16
     private val EXTRA_KINDS = setOf(7, 8, 13, 14, 15)
-    /** TURN kinds of [shareReliable]: [seq u16][kind][body], and its ack [seq u16]. */
+    // shareReliable TURN kinds: R_DATA [seq u16][kind][body], R_ACK [seq u16]
     private const val R_DATA = 5
     private const val R_ACK = 6
     private const val R_RESEND_MS = 100L
     private const val R_GIVE_UP_MS = 750L
-    /** A shared view older than this isn't shown: an old frame would pass for where they are now. */
+    // older shared view hidden: would pass for current position
     private const val STALE_NS = PoseTrack.STALE_NS
     private const val GUI_STALE_NS = 3_000_000_000L
     private val LOBBY = Regex("[A-Za-z0-9]{1,24}")
@@ -76,7 +58,6 @@ object PoseShare {
 
     @Volatile private var socket: WebSocket? = null
     @Volatile private var ready = false
-    /** Whether a party member linked with you is watching: only then is anything sent. */
     @Volatile private var wanted = false
     private var sending: CompletableFuture<*> = CompletableFuture.completedFuture(null)
     @Volatile private var connecting = false
@@ -93,62 +74,46 @@ object PoseShare {
     private var guiAt = 0L
     private var sentWatch = false
     private var watchAt = 0L
-    /** When what of yours goes: [PoseWire.Sender]. */
     private val own = PoseWire.Sender()
     private var wasWanted = false
 
-
-    /** Whether you're looking at your teammates' views, or about to (set by [PosePov] each tick). */
+    // set by PosePov each tick: watching = viewing/about to view teammates
     @Volatile var watching = false
-    /** "Sharing FPS ❗" isn't off: your pose, look, terminal and rooms go to teammates (set by [PosePov] each tick, on or off). Off, nothing of yours is sent; theirs still come. */
+    // "Sharing FPS" not off. off: nothing of yours sent, theirs still received
     @Volatile var sharing = true
-    /** Each teammate's frames go whichever way is quicker to them right now, TURN or the relay, measured for each one. */
-    @Volatile var optimize = true
-    /** "Skip tiny look changes": looks under 0.05° from the last sent aren't sent; set by [PosePov]. */
-    @Volatile var skipTiny = true
-    /** "Debug info": the numbers behind [debugLines] are kept up; set by [PosePov]. */
+    @Volatile var optimize = true // "Optimize server location": per-teammate fastest path TURN/relay
+    @Volatile var skipTiny = true // skip looks < 0.05deg from last sent
     @Volatile var debug = false
     @Volatile private var mySlot = 0
-    /** Frame kinds past the pose relay's own that it says it passes on (its sign-in's "x"); [shareExtra]'s go over TURN only otherwise. */
+    // kinds relay passes beyond its own (sign-in "x"); else shareExtra goes TURN only
     @Volatile private var relayExtras: Set<Int> = emptySet()
 
     private val turn = TurnLink({ slot, kind, body -> EngineerClient.safely("pose turn") { direct(slot, kind, body) } }, { EngineerClient.logger.info("[pose share] $it") },
         anyOrder = setOf(D_TICK, D_LOOK, R_DATA, R_ACK))
-    /** Whether the relay hands out TURN credentials (it has a key), and the ones it gave. */
     @Volatile private var turnOffered = false
     @Volatile private var creds: Pair<String, String>? = null
     private var credsAskedAt = 0L
-    // Our TURN relayed address: the newest, and the last told to the relay (it takes one every 3 s).
+    // our TURN relayed addr: newest + last told to relay (accepts 1/3s)
     private var turnAddr = ""
     private var sentAddr = ""
     private var addrAt = 0L
-    /** The Cloudflare location this game reached the relay through (its sign-in's "colo"). */
-    @Volatile private var colo = ""
-    /** Linked slot -> whether its frames go over TURN (else the relay), as last decided ([routes]). */
-    private val viaTurn = ConcurrentHashMap<Int, Boolean>()
+    @Volatile private var colo = "" // Cloudflare location reached relay via (sign-in "colo")
+    private val viaTurn = ConcurrentHashMap<Int, Boolean>() // linked slot -> TURN (else relay), per routes()
 
-    /** slot -> name (lower case) of the members linked with you, and the relay's subject ids. */
-    private val roster = ConcurrentHashMap<Int, String>()
-    private val subjects = ConcurrentHashMap<Int, String>()
-    /** Your teammates' names (lower case), as of the last tick: what arrives must be about one of them. */
+    private val roster = ConcurrentHashMap<Int, String>() // slot -> linked member name (lowercase)
+    private val subjects = ConcurrentHashMap<Int, String>() // relay subject ids
+    // lowercase teammate names as of last tick; incoming must be about one
     @Volatile private var teammates: Set<String> = emptySet()
     private val pings = ConcurrentHashMap<Int, Long>()
-    /** Your round trip to the relay, smoothed (ms); -1 until measured. */
-    @Volatile var rttMs = -1.0; private set
+    @Volatile var rttMs = -1.0; private set // smoothed relay RTT; -1 unmeasured
 
-    /** How many teammates are sharing with you right now, and whether you're connected (for the leap menu's dot). */
     val sharingCount get() = roster.size
     val connected get() = ready
 
-    // ------------------------------------------------------------------ what's been heard
-
-    /**
-     * An open terminal as its holder sees it: ADM's type, the letter (Starts With) or colour (Select), and ADM's solution
-     * (slot numbers, in order; Rubix repeats a slot once per click).
-     */
+    // open terminal as holder sees it: ADM type, extra = letter (Starts With) / colour (Select), solution slots in order (Rubix repeats per click)
     class Gui(val type: TerminalTypes, val extra: Int, val solution: IntArray, val at: Long)
 
-    /** Each terminal's grid of clickable cells (as ADM lays them out), and how many cells of it a solution may light. */
+    // clickable cells as ADM lays out; maxCells = max a solution may light
     class Grid(val rows: Int, val cols: Int, val startRow: Int, val startCol: Int, val maxCells: Int) {
         operator fun contains(slot: Int): Boolean { val r = slot / 9 - startRow; val c = slot % 9 - startCol; return r in 0 until rows && c in 0 until cols }
     }
@@ -157,7 +122,7 @@ object PoseShare {
         TerminalTypes.PANES to Grid(3, 5, 1, 2, 15),
         TerminalTypes.RUBIX to Grid(3, 3, 1, 3, 9),
         TerminalTypes.NUMBERS to Grid(2, 7, 1, 1, 14),
-        // Few items ever match; a cap keeps a grid of lit cells from being drawn into a word.
+        // few items match; cap stops lit cells being arranged into a word
         TerminalTypes.STARTS_WITH to Grid(3, 7, 1, 1, 10),
         TerminalTypes.SELECT to Grid(4, 7, 1, 1, 14),
         TerminalTypes.MELODY to Grid(5, 9, 0, 0, 3),
@@ -165,7 +130,6 @@ object PoseShare {
 
     private val tracks = ConcurrentHashMap<String, PoseTrack>()
 
-    /** A shared teammate's pose for drawing now: [via] is who relayed it (null when they share it themselves). */
     class Pose(val pos: Vec3, val yaw: Float, val pitch: Float, val item: ItemStack, val swingAt: Long, val sneaking: Boolean, val via: String?, val direct: Boolean, val delayMs: Int, val bufferNs: Long, val timed: Boolean)
 
     fun pose(name: String, now: Long): Pose? {
@@ -177,9 +141,6 @@ object PoseShare {
 
     fun gui(name: String, now: Long): Gui? = tracks[name.lowercase()]?.gui?.takeIf { now - it.at < GUI_STALE_NS }
 
-    // ------------------------------------------------------------------ every tick
-
-    /** Connects while in a dungeon, and sends this tick's poses and terminal while someone is watching. */
     fun tick() {
         val lobby = LocationUtils.lobbyId?.takeIf { DungeonUtils.inDungeons && LOBBY.matches(it) }
         val me = mc.player
@@ -213,14 +174,14 @@ object PoseShare {
         val now = System.nanoTime()
         if (debug && nowMs - dbgLogAt > 10_000) debugLines()
 
-        // The party, whenever it changes (the relay takes one every 2 s).
+        // party sent on change; relay accepts 1/2s
         val party = partyNow()
         if (party.map { it.second } != sentEntries && nowMs - partyAt > 2100) {
             sendText(JsonObject().apply { addProperty("t", "p"); add("p", JsonArray().apply { party.forEach { add(it.second) } }) }.toString())
             sentParty = party.map { it.first }; sentEntries = party.map { it.second }; partyAt = nowMs
         }
 
-        // Whether you're watching: on at once, off only after a moment (so flicking the menu doesn't spam it).
+        // watch on at once, off after delay: menu flicking doesn't spam
         if (watching) watchAt = nowMs
         val watch = watching || nowMs - watchAt < 1500
         if (watch != sentWatch) { sentWatch = watch; sendBinary(byteArrayOf(5, if (watch) 1 else 0)) }
@@ -228,7 +189,7 @@ object PoseShare {
         turnTick(nowMs)
         reliableTick(nowMs)
 
-        // A ping every 2 s while poses flow (the round trip, for the delays shown), otherwise only to keep the socket open.
+        // ping 2s while poses flow (RTT for shown delays), else keepalive only
         if (nowMs - lastPing > (if (wanted || watch) 2000 else 30_000)) {
             lastPing = nowMs
             val nonce = (nowMs and 0x7FFFFFFF).toInt()
@@ -239,13 +200,10 @@ object PoseShare {
         val swinging = me.isSwinging
         val swung = swinging && !wasSwinging
         wasSwinging = swinging
-        // The rooms this game has named, for teammates (their views need the rooms where they are, which their games may not
-        // have reached): when they change or someone new links. Whether or not anyone is watching.
+        // named rooms on change / new link, watching or not: their views need rooms their games may not have reached
         if (sharing && seq % 10 == 0) shareRooms(nowMs)
 
-        // The terminal you have open: its type, ADM's solution and where your mouse is on it, when that changes (and every
-        // second, for whoever started looking since); closed once. Whether or not anyone is watching the views: Terminals
-        // Status shows it too.
+        // open terminal (type, solution, mouse) on change + 1/s for late watchers; closed once. watching or not: Terminals Status uses it
         val term = TerminalUtils.currentTerm
         val grid = term?.let { GRIDS[it.type] }
         if (sharing && term != null && grid != null && me.containerMenu !== me.inventoryMenu) {
@@ -266,18 +224,15 @@ object PoseShare {
         if (!wanted || !sharing) { wasWanted = false; return }
         if (!wasWanted) { wasWanted = true; own.selfAt = 0L; guiAt = 0L }
 
-        // Yourself: every tick while moving, every [PoseWire.STILL_NS] while still, and the still pose again just before moving off
-        // (so the move starts from where it did, not drawn out across the gap).
+        // self: every tick moving, every PoseWire.STILL_NS still; resend still pose just before moving so move isn't smeared across gap
         var flags = if (swung) 1 else 0
         if (me.isShiftKeyDown) flags = flags or 2
         val frame = pose(1, -1, 0, me.x, me.y, me.z, me.yRot, me.xRot, flags, me.mainHandItem)
-        // TURN has its own (below); the relay is for whoever that doesn't go to.
         val fast = turnSlots()
         val direct = if (fast.isNotEmpty()) tickDirect(me, flags, now, fast) else emptySet()
         val relay = !direct.containsAll(roster.keys)
         for (f in own.relayFrames(frame, now, relay)) sendBinary(f)
 
-        // Teammates you can see who don't share for themselves (each tagged by where they are in the party you sent).
         val sharers = roster.values.toSet()
         val level = mc.level
         if (level != null) for ((i, name) in sentParty.withIndex()) {
@@ -289,12 +244,8 @@ object PoseShare {
 
     }
 
-    /**
-     * Every frame (from the GUI's start, so with the HUD hidden too), over TURN only: your look ([D_LOOK]) to each teammate it
-     * goes to when it changed, timed in ms, [frameNs] apart at most. A tick pose holds the look still for 50 ms, so a teammate
-     * drawing it has to stay a whole tick behind; these let them draw only a few ms behind. Where you are only changes a tick at
-     * a time, so that goes with the ticks ([D_TICK]), and they carry it on by its move between them.
-     */
+    // every frame (from GUI start, HUD hidden too), TURN only: D_LOOK on change, ms-timed, <= frameNs apart. tick pose freezes look 50ms
+    // -> viewer a tick behind; per-frame looks cut it to a few ms. position stays per tick (D_TICK), extrapolated between
     fun frameSafely() = EngineerClient.safely("pose share frame") { frame() }
 
     fun frame() {
@@ -309,34 +260,26 @@ object PoseShare {
 
     private fun msNow() = (System.nanoTime() / 1_000_000).toInt() and 0xFFFF
 
-    /**
-     * This tick's [D_TICK] to each teammate in [to]: when it changed, once more when it stops changing (the settled pose), every
-     * [PoseWire.STILL_NS] otherwise, and the pose before a change, again, first. The held item rides along when it changes, and once a
-     * second. The peers it reached.
-     */
+    // D_TICK to [to]: on change, once more when settled, every STILL_NS else; pre-change pose first. held item on change + 1/s. returns peers reached
     private fun tickDirect(me: net.minecraft.client.player.LocalPlayer, flags: Int, now: Long, to: Set<Int>): Set<Int> {
         if (!turn.ready) return emptySet()
         val item = if (me.mainHandItem.isEmpty) 0 else BuiltInRegistries.ITEM.getId(me.mainHandItem.item)
-        // Not due: it still counts as reaching them where TURN is sure (they have it; the relay isn't needed for it).
+        // not due: still counts reached where TURN sure (relay not needed)
         val bodies = own.tick(now, msNow(), me.x, me.y, me.z, me.yRot, me.xRot, flags, item) ?: return to.filterTo(HashSet()) { turn.sure(it) }
         var out = emptySet<Int>()
         for (b in bodies) out = turn.broadcast(D_TICK, b, to)
         return out
     }
 
-    /** Your own frame: over TURN to each teammate it goes to that way, and through the relay unless that was all of them. */
+    // TURN to peers routed that way; relay unless that covered all
     private fun share(frame: ByteArray) {
         val direct = turn.broadcast(PoseWire.turnKind(frame[0].toInt()), frame.copyOfRange(1, frame.size), turnSlots())
         if (!direct.containsAll(roster.keys)) sendBinary(frame)
     }
 
-    /**
-     * Who reads each kind of [shareExtra] frame when one comes (7 and 8 Term Progress, 13 EE Highlight): a sender in lower case
-     * and the frame just past its kind, from this object's threads.
-     */
+    // kind -> reader(sender lowercase, buf after kind); called on this object's threads
     private val extraReaders = ConcurrentHashMap<Int, (String, ByteBuffer) -> Unit>()
 
-    /** [read] gets every [kind] frame a teammate sends with [shareExtra]: one of the kinds left free on both paths ([EXTRA_KINDS]). */
     fun onExtra(kind: Int, read: (String, ByteBuffer) -> Unit) {
         require(kind in EXTRA_KINDS) { "kind $kind isn't free for extras" }
         extraReaders[kind] = read
@@ -344,11 +287,7 @@ object PoseShare {
 
     private fun extra(sender: String, kind: Int, b: ByteBuffer) { extraReaders[kind]?.invoke(sender, b) }
 
-    /**
-     * A frame the relay may not take (Term Progress's 7 and 8 and EE Highlight's 13, read by whoever [onExtra] has for them;
-     * the rooms' 9): over TURN as [share], and through the relay only once it says it takes that kind (one that doesn't would
-     * close the socket on it). Sent whether or not anyone is watching. How many teammates it surely reached over TURN.
-     */
+    // TURN like share; relay only once it advertises the kind (unknown kind closes socket). sent watching or not. returns count surely reached via TURN
     fun shareExtra(frame: ByteArray): Int {
         if (!ready || roster.isEmpty()) return 0
         val direct = turn.broadcast(PoseWire.turnKind(frame[0].toInt()), frame.copyOfRange(1, frame.size), turnSlots())
@@ -357,7 +296,6 @@ object PoseShare {
     }
 
     private class Reliable(val frame: ByteArray, val done: ((Set<String>) -> Unit)?, val at: Long) {
-        /** Linked slot -> the seq it's sent under, until acked. */
         val waiting = HashMap<Int, Int>()
         val got = HashSet<String>()
         var sentAt = 0L
@@ -368,11 +306,8 @@ object PoseShare {
     private val rSeen = ConcurrentHashMap<Int, LinkedHashSet<Int>>()
     private val random = java.util.Random()
 
-    /**
-     * An event every linked teammate should get once: over TURN, sent again until each acks it; teammates the relay
-     * carries for get it that way (a socket, so it gets there). [done] gets who surely has it, once each has or after
-     * [R_GIVE_UP_MS]. Readers ([onExtra]) must take a repeat: a lost ack, or the relay after TURN gave up, sends one.
-     */
+    // to every linked teammate once: TURN resent until acked; relay-carried peers via relay. done(who surely has it) when all acked or
+    // R_GIVE_UP_MS. readers must tolerate repeats (lost ack / relay after TURN gave up)
     fun shareReliable(frame: ByteArray, done: ((Set<String>) -> Unit)? = null) {
         if (!ready || roster.isEmpty()) { done?.invoke(emptySet()); return }
         val r = Reliable(frame, done, System.currentTimeMillis())
@@ -412,7 +347,6 @@ object PoseShare {
         for (r in over) finish(r)
     }
 
-    /** Given up on TURN for whoever hasn't acked: the relay, if it takes the kind. */
     private fun finish(r: Reliable) {
         val left = synchronized(reliables) { r.waiting.keys.mapNotNull { roster[it] }.also { r.waiting.clear() } }
         if (left.isNotEmpty() && relayTakes(r.frame[0].toInt() and 255)) { sendBinary(r.frame); r.got += left }
@@ -429,7 +363,6 @@ object PoseShare {
         r.done?.let { d -> EngineerClient.safely("pose share reliable") { d(r.got) } }
     }
 
-    /** A [R_DATA] from [slot]: acked whatever it is, read once. */
     private fun reliable(slot: Int, sender: String, body: ByteArray) {
         if (body.size < 3) return
         turn.broadcast(R_ACK, body.copyOf(2), setOf(slot))
@@ -446,20 +379,13 @@ object PoseShare {
         for (r in all) r.done?.let { d -> EngineerClient.safely("pose share reliable") { d(r.got) } }
     }
 
-    /** Whether the relay passes on frames of [kind] (see [shareExtra]). */
     fun relayTakes(kind: Int) = kind in relayExtras
 
-    /** How many party members are linked with you right now (sharing with you, by the relay or TURN). */
     val linkedCount get() = roster.size
 
-    /** The names (lower case) of the party members linked with you right now. */
     val linkedNames: Collection<String> get() = roster.values
 
-    /**
-     * TURN, every tick: credentials once linked with someone (and again if they're turned down; the relay gives a socket one
-     * every 5 minutes), the allocation while there are any, our relayed address to the relay whenever it changes, and
-     * which way each teammate's frames go.
-     */
+    // TURN per tick: creds once linked (again if rejected; relay grants per socket every 5 min), allocation while any, relayed addr to relay on change, routes
     private fun turnTick(nowMs: Long) {
         turn.myRelayMs = if (rttMs > 0) (rttMs / 2).toInt() else -1
         val c = creds
@@ -476,11 +402,7 @@ object PoseShare {
         routes()
     }
 
-    /**
-     * Which way each linked teammate's frames go: TURN while it's live to them, the relay otherwise. With "Optimize server
-     * location", whichever is quicker to that teammate: half TURN's round trip against your way to the relay plus theirs
-     * from it (each measured), switching only for a clear 5 ms so it doesn't flap.
-     */
+    // per teammate: TURN while live, else relay. optimize: compare TURN RTT/2 vs my relay leg + theirs; switch only for 5ms gain (no flapping)
     private fun routes() {
         val now = System.currentTimeMillis()
         for (slot in roster.keys) {
@@ -488,22 +410,20 @@ object PoseShare {
             val q = quick.getOrPut(slot) { PoseWire.Route() }.update(now, p?.let { it.rttMs / 2 } ?: -1.0, p?.let { relayPathMs(it) } ?: -1.0)
             val live = p != null && p.bound && p.live(now)
             val via = PoseWire.viaTurn(q, live, optimize)
-            // Off TURN while it still works (the relay is quicker now): told, so their view takes the relay's at once
-            // rather than holding still until TURN has gone stale.
+            // leaving working TURN: tell peer so their view switches to relay now, not after TURN goes stale
             if (viaTurn[slot] == true && !via && live) turn.broadcast(PoseWire.D_ROUTE, byteArrayOf(0), setOf(slot))
             viaTurn[slot] = via
         }
         viaTurn.keys.retainAll(roster.keys); quick.keys.retainAll(roster.keys)
     }
 
-    /** Linked slot -> "Optimize server location"'s choice for it ([PoseWire.Route]). */
     private val quick = ConcurrentHashMap<Int, PoseWire.Route>()
 
     private fun relayPathMs(p: TurnLink.Peer) = if (rttMs > 0 && p.theirRelayMs >= 0) rttMs / 2 + p.theirRelayMs else -1.0
 
     private fun turnSlots(): Set<Int> = viaTurn.filterValues { it }.keys
 
-    /** The solution as it may be sent: cells of the grid only, each once (Rubix: up to 4 times), within the grid's cap. */
+    // grid cells only, each once (Rubix up to 4), within cap
     private fun solutionFor(type: TerminalTypes, grid: Grid, solution: List<Int>): List<Int> {
         val counts = HashMap<Int, Int>()
         val out = ArrayList<Int>()
@@ -518,11 +438,9 @@ object PoseShare {
         return out
     }
 
-    /** A pose frame: [kind]([party index][age])[seq u16][x y z: 24-bit, 1/256 block][yaw u16][pitch i16][flags][half rtt /2 ms][item u16]. */
+    // relay pose frame: [kind]([party index][age])[seq u16][x y z: 24-bit, 1/256 block][yaw u16][pitch i16][flags][half rtt /2 ms][item u16]
     private fun pose(kind: Int, index: Int, age: Int, x: Double, y: Double, z: Double, yaw: Float, pitch: Float, flags: Int, held: ItemStack): ByteArray =
         PoseWire.relay(kind, index, age, seq, x, y, z, yaw, pitch, flags, rttMs, if (held.isEmpty) 0 else BuiltInRegistries.ITEM.getId(held.item))
-
-    // ------------------------------------------------------------------ the socket
 
     private val version by lazy {
         net.fabricmc.loader.api.FabricLoader.getInstance().getModContainer("engineerclient").map { it.metadata.version.friendlyString }.orElse("dev")
@@ -531,7 +449,7 @@ object PoseShare {
 
     private fun connect(lobby: String) {
         connecting = true
-        // URL-encoded: a dev build's version has a '+', which a query string would read as a space.
+        // URL-encode: dev version has '+', query would read as space
         val v = java.net.URLEncoder.encode(version, Charsets.UTF_8)
         http.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(10))
             .buildAsync(URI.create("wss://$SITE/pose/api/$lobby?v=$v"), Listener(lobby))
@@ -541,10 +459,7 @@ object PoseShare {
             }
     }
 
-    /**
-     * The socket is open: it's ours from here, before anything on it is read (the relay's challenge comes at once, and
-     * signing in answers it straight away). One for a dungeon left meanwhile is closed again.
-     */
+    // relay challenge arrives at once -> socket adopted before reading; one for an already-left dungeon closed
     private fun opened(ws: WebSocket, lobby: String) {
         if (room != lobby) { runCatching { ws.sendClose(WebSocket.NORMAL_CLOSURE, "bye") }; return }
         sending = CompletableFuture.completedFuture(null)
@@ -557,23 +472,18 @@ object PoseShare {
 
     private var lastProblem: String? = null
 
-    /** Into the log, once for each different thing that went wrong (a socket that keeps failing the same way says it once). */
+    // log each distinct failure once
     private fun problem(what: String) {
         if (what == lastProblem) return
         lastProblem = what
         EngineerClient.logger.warn("[pose share] $what")
     }
 
-    /**
-     * Each teammate's entity id this run (lower-case name -> id), from when they were last in sight: with the name, it is
-     * how the relay knows a player (see adr/src/pose.js). It is never on screen and only games in the run have it, so a
-     * stream of the run, or knowing the server, isn't enough to pose as anyone.
-     */
     private val eids = HashMap<String, Int>()
 
-    /** "name:entity id" -> name (lower case) of your teammates: what the relay names, matched to who they are here. */
     @Volatile private var ids: Map<String, String> = emptyMap()
 
+    // lowercase name -> this run's entity id (when last in sight); with name = relay identity (adr/src/pose.js)
     private fun idsNow(): Map<String, String> {
         val level = mc.level ?: return emptyMap()
         val names = teammates
@@ -593,7 +503,7 @@ object PoseShare {
         return eids.entries.associate { (n, id) -> "$n:$id" to n }
     }
 
-    /** Your teammates but you (name, "name:entity id"), in the order sent: kind 2 frames point into it. */
+    // teammates excl. you (name, "name:entityId"), order sent; kind 2 frames index into it
     private fun partyNow(): List<Pair<String, String>> {
         val me = mc.user.name.lowercase()
         return DungeonUtils.dungeonTeammates.mapNotNull { t ->
@@ -602,7 +512,7 @@ object PoseShare {
         }.take(6)
     }
 
-    /** The relay's challenge: who we are ("name:entity id") and our party, the same. */
+    // answer challenge: "name:entityId" + party, same form
     private fun signIn(ws: WebSocket, @Suppress("UNUSED_PARAMETER") challenge: String) {
         val me = mc.player ?: return
         val party = partyNow()
@@ -616,7 +526,7 @@ object PoseShare {
     private fun retryLater(minMs: Long = 0L) {
         socket = null; ready = false; wanted = false
         dropReliables()
-        // Spread out, so a relay restart doesn't bring every game back in the same instant.
+        // jitter: relay restart doesn't reconnect every game at once
         retryAt = System.currentTimeMillis() + maxOf(backoff, minMs) + (Math.random() * 1000).toLong()
         backoff = (backoff * 2).coerceAtMost(60_000L)
     }
@@ -636,7 +546,7 @@ object PoseShare {
         turn.stop(); creds = null; credsAskedAt = 0L; turnAddr = ""; sentAddr = ""; viaTurn.clear(); quick.clear()
     }
 
-    // The JDK socket takes one frame at a time; each waits for the one before it.
+    // JDK WebSocket: one frame at a time, chained
     private fun sendText(text: String) {
         val ws = socket ?: return
         synchronized(this) { sending = sending.handle { _, _ -> Unit }.thenCompose { ws.sendText(text, true) } }
@@ -646,8 +556,6 @@ object PoseShare {
         val ws = socket ?: return
         synchronized(this) { sending = sending.handle { _, _ -> Unit }.thenCompose { ws.sendBinary(ByteBuffer.wrap(bytes), true) } }
     }
-
-    // ------------------------------------------------------------------ what comes in
 
     private fun onText(ws: WebSocket, text: String) {
         val m = runCatching { JsonParser.parseString(text).asJsonObject }.getOrNull() ?: return
@@ -715,7 +623,7 @@ object PoseShare {
         }
     }
 
-    /** A frame over TURN ([TurnLink]): its own pose, or its terminal (relayed teammates only come by the relay). */
+    // TURN frame: sender's own pose or terminal; relayed teammates only via relay
     fun direct(slot: Int, kind: Int, body: ByteArray) {
         val sender = roster[slot] ?: return
         val now = System.nanoTime()
@@ -733,13 +641,12 @@ object PoseShare {
         }
     }
 
-    /** A relay pose frame's body (after its kind, and a seen one's index and age). */
     private fun heardRelayed(name: String, via: String?, source: Int, b: ByteBuffer, ageMs: Int, now: Long) {
         val h = PoseWire.readRelay(b)
         heard(name, via, source, now, false, false, h, h.halfMs + ageMs)
     }
 
-    /** A pose heard ([PoseTrack.heard]): over TURN its delay is half TURN's round trip to them, else [delayMs]. */
+    // delay: TURN -> TURN RTT/2, else delayMs
     private fun heard(name: String, via: String?, source: Int, now: Long, direct: Boolean, timed: Boolean, h: PoseWire.Heard, delayMs: Int = 0) {
         if (name !in teammates) return
         if (h.pos != null && (h.pos.y < -64 || h.pos.y > 400)) return
@@ -747,7 +654,6 @@ object PoseShare {
         tracks.getOrPut(name) { PoseTrack() }.heard(via, source, now, direct, timed, h.raw, h.pos, h.yaw, h.pitch, h.flags, h.item, delay)
     }
 
-    /** A terminal frame, kept only if it is one a real terminal could be: its grid's cells, no more than it has. */
     private fun gui(sender: String, b: ByteBuffer, now: Long) {
         if (b.remaining() < 3) return
         val type = TerminalTypes.entries.getOrNull(b.get().toInt() and 255) ?: return
@@ -759,7 +665,7 @@ object PoseShare {
             else -> if (extra != 0) return
         }
         val n = b.get().toInt() and 255
-        // The solution, then (from games with the old Terminals Status HUD) the mouse's two bytes, which nothing draws any more.
+        // then (old Terminals Status HUD games) 2 mouse bytes, unused now
         if (n > 35 || (b.remaining() != n && b.remaining() != n + 2)) return
         val sol = IntArray(n) { b.get().toInt() and 255 }
         if (solutionFor(type, grid, sol.asList()).size != n) return
@@ -784,7 +690,7 @@ object PoseShare {
         }
 
         override fun onBinary(ws: WebSocket, data: ByteBuffer, last: Boolean): CompletionStage<*>? {
-            // Frames are small: one in parts is gathered (to the relay's limit) before it's read, and a bigger one dropped.
+            // multipart frame gathered up to relay limit, larger dropped
             val prev = bin
             if (prev == null && last && !tooBig) EngineerClient.safely("pose share") { onBinary(data) }
             else if (!tooBig) {
@@ -801,10 +707,10 @@ object PoseShare {
             if (socket !== ws) return null
             if (statusCode != WebSocket.NORMAL_CLOSURE) problem("closed by the relay: $statusCode")
             when (statusCode) {
-                // Replaced by another game on this account: that one shares; this one waits a while.
+                // replaced by another game on same account: it shares, this waits
                 4002 -> retryLater(60_000L)
                 4001 -> retryLater(10_000L)
-                // Mojang busy: well back off.
+                // Mojang busy: long backoff
                 4005 -> retryLater(30_000L)
                 else -> retryLater()
             }
@@ -813,8 +719,6 @@ object PoseShare {
 
         override fun onError(ws: WebSocket, error: Throwable) { if (socket === ws) { problem("socket error: ${error.message}"); retryLater() } }
     }
-
-    // --- debug info --------------------------------------------------------------------------------------------------------
 
     private var dbgAt = 0L
     private var dbgLogAt = 0L
@@ -825,7 +729,6 @@ object PoseShare {
     private val dbgTurnIn = HashMap<Int, Pair<Long, Long>>()
     private val dbgLoss = HashMap<Int, Double>()
 
-    /** The rates behind [debugLines], a second at a time. */
     private fun debugRates(nowMs: Long) {
         if (nowMs - dbgAt < 1000) return
         val dt = if (dbgAt == 0L) 1.0 else (nowMs - dbgAt) / 1000.0
@@ -848,7 +751,7 @@ object PoseShare {
 
     private fun ms(v: Double) = if (v < 0) "?" else "%.0f ms".format(v)
 
-    /** "Debug info": how sharing is going, a line each (text, colour): the relay, TURN, and each teammate. */
+    // "Debug info": (text, colour) per line: relay, TURN, each teammate
     fun debugLines(): List<Pair<String, Int>> {
         val nowMs = System.currentTimeMillis()
         val now = System.nanoTime()
@@ -908,18 +811,13 @@ object PoseShare {
         return out
     }
 
-    // --- rooms -------------------------------------------------------------------------------------------------------------
-
     private var roomsSig = ""
     private var roomsRoster: Set<Int> = emptySet()
     private var roomsAt = 0L
     private const val ROOMS_AGAIN_MS = 5_000L
 
-    /**
-     * [9][count]([core i32][turn][tile count][tiles: z * 6 + x])*: this game's named rooms, to every linked teammate: when
-     * they change or someone links, and again every [ROOMS_AGAIN_MS] (over TURN a lost or late frame is gone, and once the
-     * rooms stop changing, in boss, nothing would bring them back).
-     */
+    // [9][count]([core i32][turn][tile count][tiles: z*6+x])* to every linked teammate on change/link + every ROOMS_AGAIN_MS (TURN loss
+    // is permanent; in boss rooms stop changing)
     private fun shareRooms(nowMs: Long) {
         if (!ready || roster.isEmpty() || nowMs - roomsAt < 1100) return
         val mine = KnownWorld.mine().filter { it.tiles.size in 1..4 }
@@ -940,7 +838,7 @@ object PoseShare {
         shareExtra(b.array().copyOf(b.position()))
     }
 
-    /** A teammate's rooms, as far as they read as rooms (the room pack checks the rest when they're placed: KnownWorld). */
+    // only shape-checked here; room pack validates rest on placement (KnownWorld)
     private fun rooms(sender: String, b: ByteBuffer) {
         if (sender !in teammates || !b.hasRemaining()) return
         val n = b.get().toInt() and 255

@@ -39,7 +39,7 @@ object MageBeam : Module(
     private const val LINES = 32
     private const val MERGE_TICKS = 5
 
-    // Network thread fills the queue and marks where each server tick ends; the game thread drains it.
+    // network thread fills queue + marks server-tick ends; game thread drains
     private val queued = arrayOfNulls<ClientboundLevelParticlesPacket>(QUEUE)
     @Volatile private var queueHead = 0
     @Volatile private var queueTail = 0
@@ -49,7 +49,6 @@ object MageBeam : Module(
     private val drainTask = Runnable { drain() }
     @Volatile private var sincePing = 0
 
-    // One tick's particles, by position in the tick.
     private val px = DoubleArray(QUEUE)
     private val py = DoubleArray(QUEUE)
     private val pz = DoubleArray(QUEUE)
@@ -61,7 +60,6 @@ object MageBeam : Module(
     private val runSize = IntArray(RUN_SLOTS)
     private var runs = 0
 
-    // Lines on screen: from (x0,y0,z0) to (x1,y1,z1), at line*6.
     private val line = DoubleArray(LINES * 6)
     private val lineTick = IntArray(LINES)
     private val linePoints = arrayOfNulls<List<Vec3>>(LINES)
@@ -100,7 +98,7 @@ object MageBeam : Module(
             for (i in 0 until lines) drawLine(linePoints[i]!!, from, to, true, width)
         }
 
-        // no pings coming: drain once a tick so cancelled particles still turn into lines
+        // no pings: drain 1/tick so cancelled particles still become lines
         on<TickEvent.End> {
             if (++sincePing < 3 || markTail != markHead) return@on
             tick++
@@ -192,7 +190,7 @@ object MageBeam : Module(
         return sqrt(dx * dx + dy * dy + dz * dz)
     }
 
-    // b lies on the segment a..c when going through it adds no length.
+    // b on segment a..c iff detour adds no length
     private fun between(a: Int, b: Int, c: Int, slack: Double): Boolean =
         dist(a, b) + dist(b, c) <= dist(a, c) + slack
 
@@ -207,7 +205,7 @@ object MageBeam : Module(
         return false
     }
 
-    // Beams can come interleaved, so look for a free pair behind this point at any stride up to MAX_STRIDE.
+    // beams interleave -> search free pair behind at any stride <= MAX_STRIDE
     private fun openRun(k: Int) {
         if (runs == RUN_SLOTS) return
         for (s in 1..MAX_STRIDE) {
@@ -252,7 +250,6 @@ object MageBeam : Module(
         linePoints[i] = listOf(Vec3(x0, y0, z0), Vec3(x1, y1, z1))
     }
 
-    // Squared distance from a point to the whole (unbounded) line at offset o.
     private fun offLine(o: Int, x: Double, y: Double, z: Double): Double {
         val vx = line[o + 3] - line[o]; val vy = line[o + 4] - line[o + 1]; val vz = line[o + 5] - line[o + 2]
         val wx = x - line[o]; val wy = y - line[o + 1]; val wz = z - line[o + 2]
@@ -260,7 +257,6 @@ object MageBeam : Module(
         return (cx * cx + cy * cy + cz * cz) / (vx * vx + vy * vy + vz * vz)
     }
 
-    // Squared distance from a point to the drawn segment at offset o.
     private fun offSegment(o: Int, x: Double, y: Double, z: Double): Double {
         val vx = line[o + 3] - line[o]; val vy = line[o + 4] - line[o + 1]; val vz = line[o + 5] - line[o + 2]
         val wx = x - line[o]; val wy = y - line[o + 1]; val wz = z - line[o + 2]

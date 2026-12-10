@@ -5,28 +5,26 @@ import com.mojang.blaze3d.platform.VideoMode;
 import com.mojang.blaze3d.platform.Window;
 import org.jspecify.annotations.Nullable;
 
-/**
- * Auto-detects the active monitor's refresh rate and staggers per-entity animation/billboard
- * updates across frames so high-FPS rendering avoids redundant rebuilds without causing
- * simultaneous frame spikes.
- */
+// Detects monitor refresh rate; staggers per-entity animation/billboard updates -> no redundant rebuilds at high FPS, no sync spikes.
 public final class RefreshRatePacer {
    private static final float DEFAULT_HZ = 60.0F;
    private static final float MIN_HZ = 30.0F;
    private static final float MAX_HZ = 1000.0F;
-   private static final int REFRESH_CHECK_INTERVAL_FRAMES = 120;
+   private static final long REFRESH_CHECK_INTERVAL_NS = 2_000_000_000L;
 
    private static float detectedHz = DEFAULT_HZ;
    private static long intervalNs = (long)(1_000_000_000.0 / DEFAULT_HZ);
    private static long frameNowNs = System.nanoTime();
-   private static int frameCounter;
+   private static long lastCheckNs;
 
    private RefreshRatePacer() {
    }
 
    public static void beginFrame(@Nullable Window window) {
-      frameNowNs = System.nanoTime();
-      if ((frameCounter++ % REFRESH_CHECK_INTERVAL_FRAMES) == 0 && window != null) {
+      long now = System.nanoTime();
+      frameNowNs = now;
+      if (window != null && (lastCheckNs == 0L || now - lastCheckNs >= REFRESH_CHECK_INTERVAL_NS)) {
+         lastCheckNs = now;
          updateRefreshRate(detectMonitorRefreshHz(window));
       }
    }
@@ -43,16 +41,10 @@ public final class RefreshRatePacer {
       return intervalNs;
    }
 
-   /**
-    * Returns whether an entity's animation/billboard state should update this frame.
-    */
    public static boolean shouldUpdate(long lastUpdateNs) {
       return !Aeterna.refreshRateCap || shouldUpdate(lastUpdateNs, frameNowNs, intervalNs);
    }
 
-   /**
-    * Computes the timestamp to record after an entity animation/billboard update.
-    */
    public static long nextTimestamp(int entityId, long lastUpdateNs) {
       return nextStaggeredTimestamp(entityId, lastUpdateNs, frameNowNs, intervalNs);
    }
@@ -66,8 +58,7 @@ public final class RefreshRatePacer {
          return nowNs;
       }
       if (lastUpdateNs == 0L) {
-         // Seed initial timestamp with a deterministic per-entity phase offset so entities
-         // spawned together do not all expire and rebuild on the exact same frame.
+         // Deterministic per-entity phase: entities spawned together don't all rebuild same frame.
          long bucket = (entityId * 0x9E3779B9L) & 0xFFL;
          long offset = (bucket * intervalNs) >>> 8;
          return nowNs - offset;

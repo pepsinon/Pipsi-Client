@@ -24,13 +24,8 @@ import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
-/**
- * One world's boss recording, gzipped JSON lines. Nothing is written until the first
- * time the recording is in focus - the Watcher's camp or the boss - so a world without a boss fight
- * leaves no file. From then on: the boss log, chat and your own movement, until the world unloads.
- *
- * The game thread builds the lines; a background thread writes them.
- */
+// one world's boss rec, gzipped JSONL. nothing written until first focus (Watcher camp or boss) -> no-boss world leaves no file;
+// then boss log + chat + own movement until world unload. game thread builds lines, bg thread writes
 class BossRecording(private val dir: Path) {
 
     private var tick = 0
@@ -43,16 +38,13 @@ class BossRecording(private val dir: Path) {
     private var floorName: String? = null
     private var partyKey = ""
 
-    /** Server ticks: counted by [BossLog] on the network thread, one a ping. */
+    // server ticks, counted by BossLog on netty thread, 1 per ping
     @Volatile var serverTicks = 0
 
-    /** Every wither the server has added and not removed: its packets are kept even out of focus. */
+    // withers added & not removed; their pkts kept even out of focus
     val bossIds: MutableSet<Int> = ConcurrentHashMap.newKeySet()
 
-    /**
-     * Whether every entity's packets are kept, not only the withers': in the boss, and from the blood
-     * door opening until the Watcher is done (the camp starts before anyone is in the Blood room).
-     */
+    // focus = keep all entities' pkts: in boss, and blood door open -> Watcher done (camp starts before anyone in Blood room)
     @Volatile var focus = false
         private set
     private var bloodOpen = false
@@ -60,8 +52,6 @@ class BossRecording(private val dir: Path) {
 
     private val netLog = StringBuilder()
     private val palette = HashMap<BlockState, Int>()
-
-    // ------------------------------------------------------------------ inputs (game thread)
 
     fun onTick() {
         flushNet()
@@ -74,7 +64,6 @@ class BossRecording(private val dir: Path) {
         recordFloorAndParty()
     }
 
-    /** One boss-log entry: [n] the server tick it arrived on, [entry] the rest of the tuple. */
     fun net(n: Int, entry: String) {
         if (netLog.isNotEmpty()) netLog.append(',')
         netLog.append('[').append(n).append(',').append(entry).append(']')
@@ -89,7 +78,7 @@ class BossRecording(private val dir: Path) {
     }
 
     fun finish() {
-        // Once: the writer is shut down after it, and a second call would queue onto a dead thread.
+        // once: writer shut down after; 2nd call would queue onto dead thread
         if (io.isShutdown) return
         if (!open) { io.shutdown(); return }
         flushNet()
@@ -97,7 +86,6 @@ class BossRecording(private val dir: Path) {
         val w = writer
         val temp = tempFile
         writer = null
-        // The file never opened (said so in chat then): nothing to close or name.
         if (w == null || temp == null) { io.shutdown(); return }
         val finalName = "${startedAt.format(STAMP)}_${(floorName ?: "unknown").replace(Regex("[^A-Za-z0-9]+"), "")}.jsonl.gz"
         val lines = linesWritten
@@ -115,15 +103,12 @@ class BossRecording(private val dir: Path) {
         io.shutdown()
     }
 
-    /** Waits up to [ms] for the file [finish] queued to be closed and named: the game is closing. */
     fun awaitFinished(ms: Long) {
         runCatching { io.awaitTermination(ms, TimeUnit.MILLISECONDS) }
     }
 
-    // ------------------------------------------------------------------ internals
-
     private fun openFile() {
-        // Once, even when it fails: a file that could not be made is not tried again every tick.
+        // once even on failure: no retry every tick
         open = true
         val temp = dir.resolve("bosses-${startedAt.format(STAMP)}.jsonl.gz.part")
         try {
@@ -133,7 +118,6 @@ class BossRecording(private val dir: Path) {
                 BufferedWriter(OutputStreamWriter(GZIPOutputStream(out), Charsets.UTF_8), 1 shl 16)
             } catch (t: Throwable) { runCatching { out.close() }; throw t }
         } catch (t: Throwable) {
-            // Said, not silent: without a file nothing of this world is kept.
             DevgineerClient.logger.error("[dc] boss recorder: could not open file", t)
             DevgineerClient.msg("§cBoss Recorder: could not create the recording file (${t.javaClass.simpleName}), so this world is not recorded.")
             runCatching { Files.deleteIfExists(temp) }
@@ -174,7 +158,6 @@ class BossRecording(private val dir: Path) {
         i
     }
 
-    /** Lines before the file opens are dropped: only what comes after the first focus is kept. */
     private fun emit(line: String) {
         val w = writer ?: return
         linesWritten++
@@ -189,11 +172,7 @@ class BossRecording(private val dir: Path) {
         private val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss")
         private val PART_NAME = Regex("""^bosses-(.+)\.jsonl\.gz\.part$""")
 
-        /**
-         * The recordings an earlier game never finished (a crash): list them before this game opens one.
-         * Only those untouched for half an hour: another game in this folder may still be writing one
-         * (one still being written is touched every few seconds). A part skipped now is kept for a later launch.
-         */
+        // .part files from crashed games; only untouched 30min (live writer touches every few s); skipped ones kept for later launch
         fun leftovers(dir: Path): List<Path> {
             if (!Files.isDirectory(dir)) return emptyList()
             val now = System.currentTimeMillis()
@@ -202,7 +181,6 @@ class BossRecording(private val dir: Path) {
             }
         }
 
-        /** An unfinished recording: its whole lines into a file named as a finished one would be, then the .part goes. */
         fun salvage(part: Path) {
             val stamp = PART_NAME.find(part.fileName.toString())?.groupValues?.get(1) ?: return
             val temp = part.resolveSibling("salvage-$stamp.tmp")
@@ -220,12 +198,11 @@ class BossRecording(private val dir: Path) {
                         }
                     }
                 } catch (_: java.io.IOException) {
-                    // (where the game stopped writing it)
                 }
             }
             if (!meta) { Files.deleteIfExists(temp); Files.deleteIfExists(part); return }
             val target = part.resolveSibling("${stamp}_${floor.replace(Regex("[^A-Za-z0-9]+"), "")}.jsonl.gz")
-            // Already there: an earlier salvage moved it and stopped before deleting the part.
+            // target exists: earlier salvage moved it, died before deleting part
             if (Files.exists(target)) { Files.deleteIfExists(temp); Files.deleteIfExists(part); return }
             Files.move(temp, target)
             Files.deleteIfExists(part)

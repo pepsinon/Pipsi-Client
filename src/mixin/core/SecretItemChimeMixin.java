@@ -12,7 +12,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(targets = "com.adm.features.impl.dungeon.SecretClicked$3", remap = false)
 public class SecretItemChimeMixin {
 
-    @Inject(method = "invoke(Lcom/pepsi/events/SecretPickupEvent$Item;)V", at = @At(value = "INVOKE", target = "Lcom/pepsi/features/impl/dungeon/SecretClicked;access$secretChime(Lcom/pepsi/features/impl/dungeon/SecretClicked;)V", remap = false), cancellable = true, remap = false)
+    @Inject(method = "invoke(Lcom/adm/events/SecretPickupEvent$Item;)V", at = @At(value = "INVOKE", target = "Lcom/adm/features/impl/dungeon/SecretClicked;access$secretChime(Lcom/adm/features/impl/dungeon/SecretClicked;)V", remap = false), cancellable = true, remap = false)
     private void ec$instantChime(SecretPickupEvent.Item event, CallbackInfo ci) {
         if (InstantChime.alreadyChimed(event.getEntity())) ci.cancel();
     }

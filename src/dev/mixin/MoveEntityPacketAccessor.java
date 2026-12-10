@@ -4,11 +4,8 @@ import net.minecraft.network.protocol.game.ClientboundMoveEntityPacket;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Accessor;
 
-/**
- * Which entity a relative-move packet is for, read on the network thread: the Boss Recorder's
- * log keeps only the bosses' packets and stamps them with the server tick they arrived on, before
- * the game thread gets to them ({@code getEntity} needs the level, which isn't safe from there).
- */
+// rel-move packet's entity id, read on network thread: Boss Recorder keeps only boss packets, stamped w/ server tick on arrival
+// before game thread sees them; getEntity needs level, unsafe there
 @Mixin(ClientboundMoveEntityPacket.class)
 public interface MoveEntityPacketAccessor {
 

@@ -46,13 +46,10 @@ import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.sign
 
-/**
- * The Mimic on F6, F7, M6 and M7: each room's and split's chance from the chest sites nobody has ruled out, chests seen by
- * any linked player (through glass, bars and the like), and the room once it's certain.
- */
 object MimicFinder {
     private val dropdown = DropdownSetting("Mimic Prediction", desc = "The chance each room and split holds the Mimic.")
     private val enabled = BooleanSetting("Mimic Chances", true, desc = "Colours a room likely to hold the Mimic and adds its chance to split labels.").withDependency { dropdown.value }
+    val packWanted: Boolean get() = enabled.value
     private val threshold = NumberSetting("Mimic Chance", 50, 1..100, 1, unit = "%", desc = "A room this likely to hold the Mimic gets the Mimic Room colour.").withDependency { dropdown.value && enabled.value }
     private val message = BooleanSetting("Mimic Message", true, desc = "Says the Mimic's room in party chat once it's certain.").withDependency { dropdown.value && enabled.value }
     val steerNames = BooleanSetting("Mimic Steers Names", false, desc = "Exact Last Rooms guesses names with chests the Mimic could still be in.").withDependency { dropdown.value && enabled.value }
@@ -63,14 +60,13 @@ object MimicFinder {
     private const val SENT: Byte = 5
     private const val RANGE = 80.0
     private const val NEAR = 10.0
-    /** Each sender in line waits this long for the one before (party chat or a linked "sent"). */
+    // Per-sender wait for previous one (party chat or linked "sent").
     private const val TURN_TICKS = 30
-    /** Rooms with a trapped chest of their own design. */
     private val OWN_TRAPPED = setOf("Buttons", "Dueces", "Slime", "Redstone Key")
 
     private val seen = ConcurrentHashMap<BlockPos, Byte>()
     @Volatile private var found: BlockPos? = null
-    /** The Mimic's room once certain, kept red for the rest of the clear. */
+    // Once certain; red rest of clear.
     @Volatile private var mimicRoom: DungeonRoom? = null
     @Volatile private var run = 0
     private var mortTick = -1L
@@ -85,7 +81,7 @@ object MimicFinder {
     private var sites: Map<DungeonRoom, List<SecretWaypoints.ChestSite>?> = emptyMap()
     private var roomsPrint = 0L
     private var pending = false
-    // Sites whose chest stayed out of sight, tried less often until you walk into their room.
+    // Unseen chest sites: checked less often until you enter their room.
     private val misses = HashMap<BlockPos, Int>()
     private var looks = 0
     private var lastRoom: DungeonRoom? = null
@@ -122,7 +118,6 @@ object MimicFinder {
 
     val active: Boolean get() = enabled.value && DungeonUtils.inClear && (DungeonUtils.floor?.floorNumber ?: 0) >= 6 && !DungeonUtils.mimicKilled
 
-    /** The Mimic Room colour when [room] is at least Mimic Chance likely (or certain) to hold it. */
     fun roomColor(room: DungeonRoom): Color? {
         if (!enabled.value || !DungeonUtils.inClear || (DungeonUtils.floor?.floorNumber ?: 0) < 6) return null
         val known = mimicRoom ?: found?.let { f -> tileOf(f)?.let(::roomAt) }?.also { mimicRoom = it }
@@ -132,7 +127,6 @@ object MimicFinder {
         return if (p * 100 >= threshold.value - 1e-6) DungeonMap.mimicRoomColor else null
     }
 
-    /** The split behind the unknown tile [tile]'s chance. */
     fun splitChance(tile: Int): Double? = if (active) splitOdds[tile] else null
 
     private fun tick() {
@@ -140,7 +134,7 @@ object MimicFinder {
         if (++ticks % 5 != 0) return
         val level = mc().level ?: return
         val player = mc().player ?: return
-        // joined mid-run: someone has already walked into a room past the entrance
+        // joined mid-run: someone already past entrance
         if (mortTick < 0) { if (DungeonScan.rooms.any { it.walkedInto && it.type != RoomType.ENTRANCE }) mortTick = level.gameTime else return }
         refreshSites()
         val here = DungeonUtils.currentRoom
@@ -162,7 +156,7 @@ object MimicFinder {
         return list
     }
 
-    // The rooms and their sites, made again only when a room changes or one's sites weren't known yet.
+    // Rebuilt only when a room changes or its sites were unknown.
     private fun refreshSites() {
         val all = DungeonScan.rooms
         var h = all.size.toLong()
@@ -179,24 +173,52 @@ object MimicFinder {
         pending = sites.values.any { it == null }
     }
 
-    /** What this player can see of the chest sites now: a plain chest rules its site out, a trapped chest is the Mimic. */
+    private var lookCursor = 0
+    private const val MAX_RAYS_PER_TICK = 8
+
+    // Plain chest rules site out; trapped chest = Mimic.
     private fun look(level: ClientLevel, eye: Vec3, sites: Map<DungeonRoom, List<SecretWaypoints.ChestSite>?>) {
         looks++
-        for ((room, list) in sites) for (s in list ?: continue) {
-            if (seen.containsKey(s.pos)) continue
-            val miss = misses[s.pos] ?: 0
-            val d2 = eye.distanceToSqr(s.pos.x + 0.5, s.pos.y + 0.5, s.pos.z + 0.5)
-            // Close by, every look: a chest behind a lever wall is only in sight for the moment someone opens it.
-            if (miss >= 4 && d2 > NEAR * NEAR && looks % (1 shl (miss - 3).coerceAtMost(4)) != 0) continue
-            if (d2 > RANGE * RANGE || !level.isLoaded(s.pos)) continue
-            val st = level.getBlockState(s.pos)
-            val what = when {
-                st.`is`(Blocks.TRAPPED_CHEST) -> if (s.extra && room.name in OWN_TRAPPED) continue else TRAPPED
-                st.`is`(Blocks.CHEST) -> PLAIN
-                else -> continue
+        var total = 0
+        for ((_, list) in sites) if (list != null) total += list.size
+        if (total > 0) {
+            val start = lookCursor % total
+            var idx = 0
+            var raysUsed = 0
+            outer@ for (pass in 0..1) {
+                for ((room, list) in sites) {
+                    if (list == null) continue
+                    for (s in list) {
+                        val cur = idx++
+                        val inPass = if (pass == 0) cur >= start else cur < start
+                        if (!inPass) continue
+                        if (seen.containsKey(s.pos)) continue
+                        val miss = misses[s.pos] ?: 0
+                        val d2 = eye.distanceToSqr(s.pos.x + 0.5, s.pos.y + 0.5, s.pos.z + 0.5)
+                        // Nearby: check every look; chest behind lever wall visible only while opened.
+                        if (miss >= 4 && d2 > NEAR * NEAR && looks % (1 shl (miss - 3).coerceAtMost(4)) != 0) continue
+                        if (d2 > RANGE * RANGE || !level.isLoaded(s.pos)) continue
+                        val st = level.getBlockState(s.pos)
+                        val what = when {
+                            st.`is`(Blocks.TRAPPED_CHEST) -> if (s.extra && room.name in OWN_TRAPPED) continue else TRAPPED
+                            st.`is`(Blocks.CHEST) -> PLAIN
+                            else -> continue
+                        }
+                        raysUsed++
+                        if (!visible(level, eye, s.pos)) {
+                            misses[s.pos] = miss + 1
+                        } else {
+                            mark(s.pos, what, true)
+                        }
+                        if (raysUsed >= MAX_RAYS_PER_TICK) {
+                            lookCursor = (cur + 1) % total
+                            break@outer
+                        }
+                    }
+                }
+                idx = 0
             }
-            if (!visible(level, eye, s.pos)) { misses[s.pos] = miss + 1; continue }
-            mark(s.pos, what, true)
+            if (raysUsed < MAX_RAYS_PER_TICK) lookCursor = 0
         }
         if (found != null) return
         for (e in level.entitiesForRendering()) {
@@ -204,7 +226,7 @@ object MimicFinder {
             if (!mimicName[e, name]) continue
             val point = e.position().add(0.0, 0.5, 0.0)
             if (eye.distanceToSqr(point) > RANGE * RANGE || !ray(level, eye, point, BlockPos.containing(point))) continue
-            // it chases players: only where it stands by a chest site it could have come out of
+            // it chases players: count only when standing by a site it could have come from
             val site = sites.values.asSequence().filterNotNull().flatten().filter { seen[it.pos] != PLAIN }
                 .minByOrNull { Vec3.atCenterOf(it.pos).distanceToSqr(e.position()) }
                 ?.takeIf { Vec3.atCenterOf(it.pos).distanceToSqr(e.position()) <= 16.0 } ?: continue
@@ -213,7 +235,7 @@ object MimicFinder {
         }
     }
 
-    /** A chest you click is as good as seen. */
+    // Clicked chest = seen.
     private fun clicked(pos: BlockPos) {
         if (!active || seen.containsKey(pos)) return
         val level = mc().level ?: return
@@ -240,7 +262,6 @@ object MimicFinder {
         PoseShare.shareReliable(b.array())
     }
 
-    /** A linked teammate's frame (after its kind and subtype). */
     fun heard(b: ByteBuffer) {
         if (b.remaining() != 13) return
         val what = b.get()
@@ -254,7 +275,7 @@ object MimicFinder {
         }
     }
 
-    /** A clear line from [eye] to [target] (a few points on its block): glass, panes, bars, barriers and the like let it through. */
+    // LOS passes glass, panes, bars, barriers, etc.
     private fun visible(level: Level, eye: Vec3, target: BlockPos): Boolean {
         val x = target.x.toDouble(); val y = target.y.toDouble(); val z = target.z.toDouble()
         for (p in arrayOf(Vec3(x + .5, y + .5, z + .5), Vec3(x + .15, y + .8, z + .15), Vec3(x + .85, y + .8, z + .85), Vec3(x + .15, y + .8, z + .85), Vec3(x + .85, y + .8, z + .15)))
@@ -357,10 +378,7 @@ object MimicFinder {
         }
     }
 
-    /**
-     * Once certain: the linked players in name order each wait their turn for the message from the one before, so one
-     * says it even when someone has Mimic Message off.
-     */
+    // Linked players take turns by name order -> someone says it even if one has Mimic Message off.
     private fun announce(level: Level, room: String) {
         if (sent) return
         if (certainAt < 0) certainAt = level.gameTime
@@ -388,10 +406,7 @@ object MimicFinder {
         }
     }
 
-    /**
-     * For the name guesses, a snapshot: how much each name's chest sites fit the Mimic not being found yet (1 for no
-     * change); null when Mimic Steers Names has nothing to say.
-     */
+    // Name-guess weights: fit of each name's sites to Mimic-not-found-yet (1 = no change); null = nothing to say.
     fun nameFactors(): Map<String, Double>? {
         if (!steerNames.value || !active || found != null) return null
         val avg = PoolSites.get() ?: return null
@@ -404,10 +419,8 @@ object MimicFinder {
 
     private operator fun DoubleArray.component4() = this[3]
 
-    /** "mob", "miniboss" or "none" for a room name, from the rooms pack. */
     fun clearOf(name: String): String? = SecretWaypoints.pack?.designsByName(name)?.firstOrNull()?.clear
 
-    /** Each name pool's chest sites, weighted by how often each name comes up. */
     class PoolSites(val locked: DoubleArray, val plain: DoubleArray, val byName: Map<String, Pair<Int, Int>>) {
         private val bigLocked: Double
         private val bigPlain: Double

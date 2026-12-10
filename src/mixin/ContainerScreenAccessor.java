@@ -1,13 +1,11 @@
 package com.engineerclient.mixin;
 
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.world.item.ItemStack;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Accessor;
 
-/**
- * Where a container screen's window sits and how big it is (GUI pixels), for ADR: slot
- * positions and the mouse are recorded relative to its top-left so the viewer can redraw it.
- */
+// Window pos/size (GUI px) for ADR: slots + mouse recorded relative to top-left so viewer can redraw.
 @Mixin(AbstractContainerScreen.class)
 public interface ContainerScreenAccessor {
 
@@ -22,4 +20,7 @@ public interface ContainerScreenAccessor {
 
     @Accessor("imageHeight")
     int adrImageHeight();
+
+    @Accessor("lastQuickMoved")
+    void setLastQuickMoved(ItemStack stack);
 }

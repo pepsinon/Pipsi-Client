@@ -17,25 +17,22 @@ import net.minecraft.world.phys.AABB
 import net.minecraft.world.phys.HitResult
 import net.minecraft.world.phys.Vec3
 
-/** Bow shots in puzzle rooms: where the arrows of a shot about to be fired, or already flying, will land. */
 object PuzzleArrows {
-    /** An arrow moving [a] to [b] on tick [start], then [v] a tick, as Hypixel's server moves it. */
+    // Arrow a->b on tick start, then +v/t, matching Hypixel server movement.
     class Flight(val a: Vec3, val b: Vec3, val v: Vec3, val start: Int, val shot: Boolean)
 
-    /** Where a flight ends: in box [box] of the ones asked for, else in [block], on [tick]. */
+    // box = index into requested boxes, else block.
     class Landing(val box: Int, val block: BlockPos?, val tick: Int)
 
     private const val FLIGHT_TICKS = 60
     private const val G = 0.05
 
-    /** A shortbow click ([left]: a swing): its shot, or null when it doesn't shoot. */
     fun shortbowShot(left: Boolean): List<Flight>? {
         val bow = mc.player?.mainHandItem?.let(::shortbowId) ?: return null
         if (left && bow == Bows.MOSQUITO) return null
         return shot(bow, 3.0)
     }
 
-    /** A drawn bow's release: its shot, or null when it doesn't shoot. */
     fun releaseShot(): List<Flight>? {
         val player = mc.player ?: return null
         val stack = player.useItem
@@ -44,7 +41,6 @@ object PuzzleArrows {
         return if (power < 0.1f) null else shot(stack.itemId, power * 3.0)
     }
 
-    /** Arrows in the air within 64 blocks ([own]: only yours). */
     fun flying(own: Boolean): List<Flight> {
         val player = mc.player ?: return emptyList()
         val level = mc.level ?: return emptyList()
@@ -53,7 +49,7 @@ object PuzzleArrows {
         }.map { val v = it.deltaMovement; Flight(it.position(), it.position().add(v), v.scale(0.99).subtract(0.0, G, 0.0), 1, false) }
     }
 
-    /** The first of [boxes] the arrow enters, or the block it stops in; [stops]: boxes that stop it with no landing. */
+    // stops: boxes that end flight without a Landing.
     fun land(f: Flight, boxes: List<AABB>, stops: List<AABB> = emptyList()): Landing? {
         val level = mc.level ?: return null
         val player = mc.player ?: return null
@@ -87,7 +83,7 @@ object PuzzleArrows {
         return id.takeIf { it in Bows.SHORTBOWS || stack.lore.any { line -> "Shortbow: Instantly shoots!" in line.string } }
     }
 
-    // Every puzzle block on a bow or a punch goes through here; true holds the input back.
+    // All puzzle bow/punch blocking routes here; true = swallow input.
     private inline val armed get() = PuzzleSolvers.enabled && DungeonUtils.inClear
 
     @JvmStatic
@@ -105,7 +101,7 @@ object PuzzleArrows {
         return blocksShot(shot)
     }
 
-    // The shot is only worth planning when a solver could block or record it.
+    // Plan shot only if some solver could block/record it.
     private fun anyWantsShots() = BlazeSolver.wantsShots() || BeamsSolver.wantsShots() || IcePathSolver.wantsShots()
 
     private fun blocksShot(shot: List<Flight>): Boolean {

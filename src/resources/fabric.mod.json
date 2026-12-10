@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "id": "engineerclient",
   "version": "${version}",
-  "name": "Pepsi Client",
-  "description": "Hypixel SkyBlock dungeons mod. Original mod by engineerandrew; this build is not created or endorsed by the original author.",
-  "authors": ["engineerandrew", "local modifications"],
+  "name": "Engineer Client",
+  "description": "A Hypixel SkyBlock dungeons mod: M7 phase-3 role rotation, leap-menu POV previews, ADS (Advanced Dungeon Simulator) and Party Finder stats.",
+  "authors": ["engineerandrew"],
   "license": "All-Rights-Reserved",
   "environment": "client",
   "breaks": { "devgineerclient": "*", "aeterna": "*" },
@@ -25,7 +25,7 @@
   "depends": {
     "fabricloader": ">=0.19.5",
     "fabric-api": ">=0.161.0",
-    "fabric-language-kotlin": ">=1.14.1+kotlin.2.4.20",
+    "fabric-language-kotlin": ">=1.14.4+kotlin.2.5.0",
     "hypixel-mod-api": ">=1.0.2",
     "minecraft": "~26.3"
   }

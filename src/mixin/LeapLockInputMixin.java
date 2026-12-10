@@ -10,7 +10,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** While a leap is shown before it lands, you stand still where you are. */
+// Freeze movement while a leap is previewed before landing.
 @Mixin(KeyboardInput.class)
 public abstract class LeapLockInputMixin extends ClientInput {
     @Inject(method = "tick", at = @At("RETURN"))

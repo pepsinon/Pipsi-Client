@@ -20,27 +20,10 @@ import java.nio.file.Files
 import java.nio.file.StandardOpenOption
 import java.time.LocalDateTime
 
-/**
- * Where a launch's time goes, to the millisecond: each moment from the JVM starting to standing on Skyblock,
- * timed from the process's start. Written once per launch, when Skyblock is reached (or a minute after the
- * first join without it), as one line to the game log and appended to logs/launch-timeline.log.
- *
- * Moments (the first of each per launch; the transfer to Skyblock gets its own second config/join):
- *  jvm-main      the JVM handed over to Java code (its own uptime: before this is process start + JVM init)
- *  dc-init       this client's initialiser, i.e. roughly when the mods' initialisers are running
- *  started       Minecraft's constructor done (window up, first resource load begun)
- *  loaded        the loading overlay gone: resources loaded
- *  title         the title screen first built
- *  connect       the connect screen (address resolve + TCP from here)
- *  login         the login phase (encryption, Mojang session join)
- *  config        the configuration phase (registries, tags, resource pack offers)
- *  join          in the play phase on the lobby
- *  world         the lobby drawn (no screen, a level)
- *  /skyblock     the command sent
- *  config2/join2 Hypixel's move to Skyblock
- *  skyblock      Odin sees the Skyblock scoreboard
- *  sb-world      Skyblock drawn
- */
+// Launch phase ms from process start; written once (Skyblock reached, or 1min after first join without) to game log + logs/launch-timeline.log.
+// Marks (first per launch): jvm-main (JVM->Java; before = exec+JVM init), dc-init (~mod initialisers), started (MC ctor done), loaded (overlay gone),
+// title, connect (resolve+TCP), login (encryption, Mojang session), config (registries/tags/packs), join (lobby play), world (lobby drawn),
+// /skyblock (sent), config2/join2 (Hypixel transfer to Skyblock), skyblock (Odin sees SB scoreboard), sb-world (SB drawn).
 object LaunchTimeline {
     private val startMs = procStartMs() ?: ProcessHandle.current().info().startInstant().map { it.toEpochMilli() }.orElse(ManagementFactory.getRuntimeMXBean().startTime)
     private val marks = LinkedHashMap<String, Long>()
@@ -52,10 +35,7 @@ object LaunchTimeline {
 
     private fun now() = System.currentTimeMillis() - startMs
 
-    /**
-     * The process's start from its start tick and the boot time worked out from the uptime. Java's own start
-     * time uses the boot time rounded down to a whole second, which put up to a second on every mark.
-     */
+    // From start tick + boot time via uptime; Java's startInstant floors boot time to 1s -> up to 1s error per mark.
     private fun procStartMs(): Long? = runCatching {
         val stat = Files.readString(java.nio.file.Path.of("/proc/self/stat"))
         val startTicks = stat.substring(stat.lastIndexOf(')') + 2).split(' ')[19].toLong()
@@ -69,9 +49,8 @@ object LaunchTimeline {
         com.engineerclient.visual.PerfMonitor.mark(name)
     }
 
-
     fun install() {
-        // How long the JVM took before any Java ran: its uptime counts from JVM init, the process from exec.
+        // Pre-Java JVM time: uptime counts from JVM init, process from exec.
         marks["jvm-main"] = ManagementFactory.getRuntimeMXBean().startTime - startMs
         mark("dc-init")
         ClientLifecycleEvents.CLIENT_STARTED.register { mark("started") }
@@ -107,7 +86,7 @@ object LaunchTimeline {
         var prev = 0L
         var line = marks.entries.joinToString("  ") { (k, v) -> "$k ${v}ms (+${v - prev})".also { prev = v } }
         DevgineerClient.logger.info("[dc] launch timeline: {}", line)
-        // In chat: the build this launch runs (so a restart onto a new jar is visible) and the time it took.
+        // Chat shows build so restart onto new jar is visible.
         if (FastLaunch.buildChat) runCatching {
             val build = FabricLoader.getInstance().getModContainer("engineerclient").map { it.metadata.version.friendlyString }.orElse("?")
             val total = marks["sb-world"]?.let { end -> end }

@@ -16,6 +16,7 @@ import com.engineerclient.hud.EngineerHudCache
 import com.engineerclient.misc.Witherborn
 import com.engineerclient.practice.TermInfo
 import com.engineerclient.storm.StormCrush
+import com.engineerclient.storm.StormCrushView
 import com.adm.clickgui.settings.RenderableSetting.Companion.withDependency
 import com.adm.clickgui.settings.impl.BooleanSetting
 import com.adm.clickgui.settings.impl.ColorSetting
@@ -35,7 +36,10 @@ import com.adm.utils.Color
 import com.adm.utils.Colors
 import com.adm.utils.itemId
 import com.adm.utils.noControlCodes
+import com.adm.utils.createSoundSettings
 import com.adm.utils.playSoundAtPlayer
+import com.adm.utils.playSoundSettings
+import com.adm.utils.setTitle
 import com.adm.utils.render.text
 import com.adm.utils.render.textDim
 import com.adm.utils.skyblock.dungeon.DungeonUtils
@@ -50,17 +54,15 @@ import net.minecraft.sounds.SoundEvents
 import net.minecraft.world.entity.boss.wither.WitherBoss
 import java.util.Locale
 
-/**
- * Timers through a run, all counted in server ticks so lag doesn't run them down.
- *
- *  - ADM's phase timers (Maxor, Storm, Term Start, Goldor): time since each phase's first line, alone or in one shared HUD.
- *  - Clear Countdown: from the Watcher's first line, 50 s of camp and 4 s of portal; set to 4 s at "You may pass".
- *  - Maxor Move: 85 ticks after his first line (80-87 seen). Crystal Spawn: 40 ticks after a laser hit.
- *  - Purple Pad: pads are read on the 20-tick checks' eve and a read 41 or 61 ticks before a check crushes on it; Storm is in
- *    Purple's zone for the first check from lightning line + 109, so those two reads.
- *  - Giga Lightning: the title countdown steps every 25 ticks and the strike lands about 20 after its 1, so each number resyncs it.
- *  - Necron DPS: he can first be damaged 89 ticks after his first line; none of his lines marks it.
- */
+// all in server ticks (lag-proof). ADM phase timers (Maxor, Storm, Term Start, Goldor): since phase first line.
+// Clear Countdown: Watcher first line -> 50s camp + 4s portal; set 4s at "You may pass".
+// Maxor Move: 85t after first line (80-87 seen). Crystal Spawn: 40t after laser hit.
+// Purple Pad: pads read on eve of 20t crush checks; read 41|61t before check crushes on it; Storm in Purple zone for first
+// check from lightning line +109 -> those 2 reads. Giga: title countdown steps 25t, strikes 20t and 30t after "1" -> each number resyncs.
+// Storm Stuck: crushed pillar crumbles crush check +20. Crush line on its check unless held by Storm's line queue (line + d + 22;
+// script/taunts d40, crush d20); held up to 62t, so past the crumble. Timer starts from the check itself: Storm fits a lowered
+// pillar (StormCrush); line only when no check fit (Storm out of render range).
+// Necron DPS: damageable 89t after first line; no line marks it
 object TickTimers : Module(
     name = "Tick Timers",
     category = Category.BOSS,
@@ -100,7 +102,7 @@ object TickTimers : Module(
         if (example) timer(25, CRYSTALS_BACK) else act(crystalsAt, CRYSTALS_BACK)?.let { timer(it, CRYSTALS_BACK) } ?: (0 to 0)
     }.withStateHash { EngineerHudCache.tickWhile(act(crystalsAt, CRYSTALS_BACK) != null) }.withDependency { maxorDropdown }
 
-    private val stormDropdown by DropdownSetting("Storm", desc = "Storm timer, Purple Pad, Giga Lightning and Storm Death Time.")
+    private val stormDropdown by DropdownSetting("Storm", desc = "Storm timer, Purple Pad, Pad Ticks, Giga Lightning, Storm Stuck and Storm Death Time.")
     private val stormOn by BooleanSetting("Storm Timer", true, desc = "Time since Storm's first line, until he dies.").withDependency { stormDropdown }
     private val stormDown by BooleanSetting("Storm Tick Down", false, desc = "Counts down the last 5 s to 29 s instead of up.").withDependency { stormDropdown && stormOn }
     private val stormColor by ColorSetting("Storm Color", Color(0xFF00F9DD.toInt()), false, desc = "Colour of the Storm timer.").withDependency { stormDropdown && stormOn }
@@ -112,10 +114,20 @@ object TickTimers : Module(
     private val purplePadHud by HUD("Purple Pad", "Counts down to the pad read to be on Purple's pad for, so he's crushed on arrival.", true, 10, 160, 1.5f) { example ->
         if (example) timer(30, PAD_TOTAL) else padLeft(purpleReads().map { it - ServerUtils.pingTicks })?.let { timer(it, PAD_TOTAL) } ?: (0 to 0)
     }.withStateHash { EngineerHudCache.tickWhile(lightningAt != null && crushes == 0 && !stormDead) }.withDependency { stormDropdown }
+    private val padTickHud by HUD("Pad Ticks", "Counts down to Storm's next pad tick; pads are read every 1 s through his phase.", true, 10, 250, 1.5f) { example ->
+        padTick(if (example) 13 else padTicks() ?: return@HUD 0 to 0)
+    }.withStateHash { EngineerHudCache.tickWhile(padTicks() != null) }.withDependency { stormDropdown }
     private val gigaHud by HUD("Giga Lightning", "Counts down to Storm's Giga Lightning striking.", true, 10, 205, 1.5f) { example ->
-        if (example) timer(54, GIGA_TOTAL) else act(gigaAt, GIGA_TOTAL)?.let { timer(it, GIGA_TOTAL) } ?: (0 to 0)
-    }.withStateHash { EngineerHudCache.tickWhile(act(gigaAt, GIGA_TOTAL) != null) }.withDependency { stormDropdown }
+        if (example) timer(54, gigaTotal()) else act(gigaStrike(), gigaTotal())?.let { timer(it, gigaTotal()) } ?: (0 to 0)
+    }.withStateHash { EngineerHudCache.tickWhile(act(gigaStrike(), gigaTotal()) != null) }.withDependency { stormDropdown }
     private val hideGigaTitle: Boolean by BooleanSetting("Hide Giga Title", true, desc = "Hides Storm's countdown title while Giga Lightning shows.").withDependency { stormDropdown && gigaHud.enabled }
+    private val gigaSecond: Boolean by BooleanSetting("Giga Second Strike", false, desc = "Counts down to the second strike, 0.5 s after the first.").withDependency { stormDropdown && gigaHud.enabled }
+    private val stuckHud by HUD("Storm Stuck", "Counts down to the pillar exploding, 1 s after Storm is crushed.", true, 10, 220, 1.5f) { example ->
+        if (example) timer(12, PILLAR_BREAK) else act(breakAt, PILLAR_BREAK)?.let { timer(it, PILLAR_BREAK) } ?: (0 to 0)
+    }.withStateHash { EngineerHudCache.tickWhile(act(breakAt, PILLAR_BREAK) != null) }.withDependency { stormDropdown }
+    private val crushTitle by BooleanSetting("Crush Title", false, desc = "\"Storm crushed!\" title when Storm is crushed.").withDependency { stormDropdown }
+    private val crushSound by BooleanSetting("Sound On Crush", false, desc = "Plays a sound when Storm is crushed.").withDependency { stormDropdown }
+    private val crushSoundSettings = createSoundSettings("Crush Sound", "entity.generic.explode") { stormDropdown && crushSound }
     private val stormDeathHud by HUD("Storm Death Time", "At \"Storm is enraged!\", how long Storm took to die, in chat and here for 2 s.", true, 10, 145, 1.5f) { example ->
         if (!example && (!enabled || stormShownUntil - serverTicks <= 0)) return@HUD 0 to 0
         draw("§5" + fmt(if (example) 31 * 20 + 7 else stormDiedTicks))
@@ -195,23 +207,32 @@ object TickTimers : Module(
     private const val CRYSTALS_BACK = 40
     private const val NECRON_DPS = 89
     private const val PAD_LEAD = 41
+    private const val PAD_EVE = 1
     private const val PURPLE_AFTER_LIGHTNING = 109
     private const val GIGA_STEP = 25
     private const val GIGA_AFTER_ONE = 20
-    /** The longest countdown seen starts at 6. */
+    // longest countdown seen starts at 6
     private const val GIGA_TOTAL = 5 * GIGA_STEP + GIGA_AFTER_ONE
+    private const val GIGA_GAP = 10
+    private const val PILLAR_BREAK = 20
+    private const val LINE_HOLD = 62
+    private const val CRUSH_HOLD = 42
+    // crush lines vs check, server tick count (ADR)
+    private const val CRUSH_SLACK = 2
     private const val PAD_TOTAL = 60
-    /** Maxor's health once his armour is off: a laser hit. Flickers within one stun are one hit. */
+    // Maxor HP past this = armour off = laser hit; flickers within one stun = one hit
     private const val DAMAGEABLE = 500f
     private const val HIT_DEBOUNCE = 30
     private const val STORM_SHOW = 40
     private const val FIRE_FREEZE = 160
 
     private const val WATCHER = "[BOSS] The Watcher: "
+    private const val STORM = "[BOSS] Storm: "
+    private const val FOOL = "[BOSS] Storm: Fool"
     private const val WATCHER_DONE = "[BOSS] The Watcher: You have proven yourself. You may pass."
     private const val FIRE_FREEZE_LINE = "[BOSS] The Professor: Oh? You found my Guardians' one weakness?"
 
-    /** 1 Maxor, 2 Storm, 3 terminals, 4 after; 0 outside the boss. */
+    // 1 Maxor, 2 Storm, 3 terms, 4 after; 0 outside boss
     private var phase = 0
     private var maxorTicks = 0
     private var stormTicks = 0
@@ -221,12 +242,10 @@ object TickTimers : Module(
     private var stormHurt = false
 
     private val serverTicks get() = F7Boss.ticks
-    /** Server tick the Clear Countdown reaches 0 on; null when it isn't showing. */
     private var bossAt: Int? = null
     private var bloodSeen = false
     private var portalOpen = false
     private var portalUntil = 0
-    /** From the core opening until everyone is in it. */
     private var coreOpen = false
     private var exitCoreUntil = 0
     private var maxorMoveAt: Int? = null
@@ -241,9 +260,13 @@ object TickTimers : Module(
     private var crushes = 0
     private var necronDpsAt: Int? = null
     private var gigaAt: Int? = null
+    private var breakAt: Int? = null
+    // check tick of the crush last known, from a check fit or its line
+    private var crushAt: Int? = null
+    private var stormLineAt: Int? = null
+    private var stormLineHold = 0
     private var tacReturnAt: Int? = null
     @Volatile private var tacUsedAt = 0L
-    /** The section time last dinged for (TermInfo.sectionDoneAt). */
     private var dingedAt = 0L
     private var fireFreezeTime = -1
 
@@ -265,7 +288,7 @@ object TickTimers : Module(
     private fun stormText(): Pair<String, Color>? {
         if (!stormRuns()) return null
         if (!stormDown) return fmt(stormTicks) to stormColor
-        // ADM's count down: only the last 5 s before 29 s.
+        // ADM countdown: only last 5s before 29s
         return if (STORM_DOWN_TICKS - stormTicks in 0..100) fmt(29.0 - stormTicks / 20.0) to stormColor else null
     }
 
@@ -286,7 +309,7 @@ object TickTimers : Module(
 
     private fun current() = maxorText() ?: stormText() ?: termStartText() ?: goldorText()
 
-    // Centred in a fixed width, as ADM draws them, so the HUD doesn't move as digits change.
+    // fixed-width centre (as ADM) -> HUD stable as digits change
     private fun GuiGraphicsExtractor.draw(s: String, color: Color): Pair<Int, Int> {
         text(s, (WIDTH - mc.font.width(s)) / 2, 0, color, true)
         return WIDTH to 9
@@ -300,22 +323,58 @@ object TickTimers : Module(
         return (at - serverTicks).takeIf { it > 0 }
     }
 
-    /** Ticks left to [at] while it is up to [total] ahead; null once it has passed. */
     private fun left(at: Int?, total: Int): Int? {
         if (at == null) return null
         return (at - serverTicks).takeIf { it in 1..total }
     }
 
-    /** [left] for a time to act on: a ping early, so what you do then lands on it. */
+    // 1 ping early -> action lands on time
     private fun act(at: Int?, total: Int): Int? = left(at?.minus(ServerUtils.pingTicks), total)
 
-    /** The first crush check (every 20 ticks from the phase start) at or after [t]. */
+    // crush checks every 20t from phase start
     private fun checkFrom(t: Int): Int? {
         val start = stormStart ?: return null
         return start + Math.ceilDiv(t - start, StormCrush.CHECK_PERIOD) * StormCrush.CHECK_PERIOD
     }
 
-    /** Purple's two reads, until it's pressed for one of them or he's crushed. */
+    private fun gigaStrike(): Int? = gigaAt?.plus(if (gigaSecond) GIGA_GAP else 0)
+    private fun gigaTotal() = GIGA_TOTAL + if (gigaSecond) GIGA_GAP else 0
+
+    private fun crushCheck(t: Int): Int? {
+        val start = stormStart ?: return null
+        val held = stormLineAt?.let { t - it - stormLineHold in -1..1 } == true
+        if (held) return null
+        val check = start + Math.floorDiv(t - start + StormCrush.CHECK_PERIOD / 2, StormCrush.CHECK_PERIOD) * StormCrush.CHECK_PERIOD
+        return check.takeIf { kotlin.math.abs(t - it) <= CRUSH_SLACK }
+    }
+
+    private fun watchesCrush() = stuckHud.enabled || crushTitle || crushSound
+
+    // each check from lightning: Storm in a lowered pillar's zone = crushed this tick
+    private fun checkCrush(now: Int) {
+        if (lightningAt == null || stormDead || !watchesCrush()) return
+        if (crushAt?.let { now - it <= PILLAR_BREAK } == true) return
+        val r = StormCrushView.read() ?: return
+        if (r.verdict.inside && StormCrush.armed(F7Boss.lastStep(r.verdict.pillar), now)) crushed(now)
+    }
+
+    private fun crushLine(t: Int) {
+        if (crushAt?.let { t - it in 0..LINE_HOLD + CRUSH_SLACK } == true) return
+        val check = crushCheck(t)
+        if (check != null) crushed(check) else { crushAt = t; alertCrush() }
+    }
+
+    private fun crushed(check: Int) {
+        crushAt = check
+        breakAt = check + PILLAR_BREAK
+        alertCrush()
+    }
+
+    private fun alertCrush() {
+        if (crushTitle) setTitle("§cStorm crushed!")
+        if (crushSound) playSoundSettings(crushSoundSettings())
+    }
+
     private fun purpleReads(): List<Int> {
         val light = lightningAt ?: return emptyList()
         if (crushes > 0 || stormDead) return emptyList()
@@ -325,7 +384,20 @@ object TickTimers : Module(
         return reads
     }
 
-    /** Ticks to the next of [reads] (0 on the read itself), or null once they're all past. */
+    // pad reads 1t before each crush check, 1 ping early -> standing there lands on the read
+    private fun padTicks(): Int? {
+        if (!enabled || phase != 2 || stormDead || stormHurt) return null
+        val start = stormStart ?: return null
+        return Math.floorMod(start - PAD_EVE - ServerUtils.pingTicks - serverTicks, StormCrush.CHECK_PERIOD)
+    }
+
+    private fun GuiGraphicsExtractor.padTick(left: Int): Pair<Int, Int> {
+        val s = colour(left, StormCrush.CHECK_PERIOD) + left + "t"
+        val box = maxOf(mc.font.width("${StormCrush.CHECK_PERIOD}t"), mc.font.width(s))
+        text(s, (box - mc.font.width(s)) / 2, 0, Colors.WHITE, shadow = true)
+        return box to 9
+    }
+
     private fun padLeft(reads: List<Int>): Int? {
         if (!enabled) return null
         return reads.firstOrNull { it >= serverTicks }?.let { it - serverTicks }
@@ -339,7 +411,7 @@ object TickTimers : Module(
 
     private fun time(ticks: Int): String = tickSeconds(ticks.toDouble())
 
-    // The editor's example is drawn as the live one, centred in the width of the longest time, so both sit in the same box.
+    // centred in longest time width -> editor example + live share box
     private fun GuiGraphicsExtractor.timer(left: Int, total: Int): Pair<Int, Int> {
         val s = colour(left, total) + time(left)
         val box = maxOf(mc.font.width(time(total)), mc.font.width(s))
@@ -358,6 +430,12 @@ object TickTimers : Module(
     }
 
     private fun chat(message: String) {
+        // "Fool" (M7, private) skips the queue
+        if (message.startsWith(STORM) && !message.startsWith(FOOL) && stormStart != null) {
+            if (message in STORM_CRUSHED) crushLine(serverTicks)
+            stormLineAt = serverTicks
+            stormLineHold = if (message in STORM_CRUSHED) CRUSH_HOLD else LINE_HOLD
+        }
         when {
             message == WATCHER_DONE -> {
                 bloodSeen = true
@@ -377,6 +455,7 @@ object TickTimers : Module(
                 phase = 2; stormTicks = 0; stormDead = false
                 inMaxor = false; crystalsAt = null
                 lightningAt = null; crushes = 0
+                breakAt = null; crushAt = null; stormLineAt = serverTicks; stormLineHold = LINE_HOLD
             }
             message == STORM_DEAD -> stormDead = true
             message == STORM_ENRAGED -> {
@@ -396,7 +475,6 @@ object TickTimers : Module(
         }
     }
 
-    /** Maxor's armour coming off (his health jumping past [DAMAGEABLE]): a laser hit. Client thread. */
     private fun watchMaxor() {
         if (!inMaxor) return
         val level = mc.level ?: return
@@ -417,7 +495,7 @@ object TickTimers : Module(
         playSoundAtPlayer(SoundEvents.NOTE_BLOCK_BELL.value(), 1f, 1.5f)
     }
 
-    /** Everyone alive in the core, others where the server last put them; a ghost can be anywhere, so the dead count as in. */
+    // alive in core (others at last server pos); dead count as in (ghost anywhere)
     private fun watchCore() {
         if (!coreOpen) return
         val level = mc.level ?: return
@@ -435,7 +513,7 @@ object TickTimers : Module(
 
     private fun inCore(x: Double, y: Double, z: Double) = F7Boss.inCore(x, y, z)
 
-    /** The P3 Sim stopped or a practice started: the phase timers and Fire Freeze as if no boss line had come. */
+    // P3 Sim stop / practice start: reset phase timers + Fire Freeze
     fun stopAll() {
         phase = 0; maxorTicks = 0; stormTicks = 0; stormDead = false; goldorTicks = 0
         termStartLeft = TERM_START_TICKS; stormHurt = false
@@ -449,7 +527,7 @@ object TickTimers : Module(
         tacReturnAt = null; tacUsedAt = 0L
         bossAt = null; bloodSeen = false; portalOpen = false; portalUntil = 0; coreOpen = false; exitCoreUntil = 0
         maxorMoveAt = null; inMaxor = false; crystalsAt = null; lastHit = Int.MIN_VALUE / 2; maxorHealth = 0f
-        necronDpsAt = null; gigaAt = null
+        necronDpsAt = null; gigaAt = null; breakAt = null; crushAt = null; stormLineAt = null
         stormDiedTicks = 0; stormShownUntil = 0
         lightningAt = null; crushes = 0
     }
@@ -457,7 +535,7 @@ object TickTimers : Module(
     init {
         clearHud.enabled = true; portalHud.enabled = true
         maxorMoveHud.enabled = true; crystalHud.enabled = true
-        necronHud.enabled = true; purplePadHud.enabled = true; gigaHud.enabled = true; stormDeathHud.enabled = true; sectionHud.enabled = true
+        necronHud.enabled = true; purplePadHud.enabled = true; padTickHud.enabled = true; gigaHud.enabled = true; stuckHud.enabled = true; stormDeathHud.enabled = true; sectionHud.enabled = true
 
         on<MessageEvent.Chat> { chat(message) }
 
@@ -467,26 +545,28 @@ object TickTimers : Module(
                 2 -> if (!stormDead) stormTicks++
                 3 -> goldorTicks++
             }
+            val t = serverTicks
+            if (phase == 2 && stormStart?.let { StormCrush.isCheck(t - it) } == true) mc.execute { EngineerClient.safely("storm crush") { checkCrush(t) } }
             if (stormHurt && termStartLeft > 0) termStartLeft--
             if (fireFreezeTime >= 0 && DungeonUtils.inBoss) fireFreezeTime--
             val at = bossAt ?: return@on
-            // Blood not done by 50 s: hidden until the portal.
+            // Blood not done by 50s: hidden until portal
             if (!portalOpen && at - serverTicks <= PORTAL_TICKS) bossAt = null
             else if (at - serverTicks <= 0) bossAt = null
         }
 
         on<TickEvent.End> { watchMaxor(); watchCore(); sectionDing() }
 
-        // Storm's death is a loud wither hurt; terminals open 3 s after it.
+        // Storm death = loud wither hurt sound; terms open 3s after
         onReceive<ClientboundSoundPacket> {
             if (!stormHurt && phase in 2..3 && sound.value() == SoundEvents.WITHER_HURT && volume == 15f && pitch == 1f) stormHurt = true
-            if (sound.value() != SoundEvents.FLINTANDSTEEL_USE || kotlin.math.abs(pitch - 0.746f) > 0.01f) return@onReceive
+            if (!tacHud.enabled || sound.value() != SoundEvents.FLINTANDSTEEL_USE || kotlin.math.abs(pitch - 0.746f) > 0.01f) return@onReceive
             mc.execute { if (holdingTac() || System.currentTimeMillis() - tacUsedAt < TAC_USE_MS) { tacUsedAt = 0L; tacReturnAt = serverTicks + TAC_RETURN } }
         }
 
-        // Its sound comes a ping later, by when the hotbar may have moved on: the click is remembered.
-        onSend<ServerboundUseItemPacket> { if (holdingTac()) tacUsedAt = System.currentTimeMillis() }
-        onSend<ServerboundUseItemOnPacket> { if (holdingTac()) tacUsedAt = System.currentTimeMillis() }
+        // sound arrives 1 ping later (hotbar may have changed) -> remember click
+        onSend<ServerboundUseItemPacket> { if (tacHud.enabled && holdingTac()) tacUsedAt = System.currentTimeMillis() }
+        onSend<ServerboundUseItemOnPacket> { if (tacHud.enabled && holdingTac()) tacUsedAt = System.currentTimeMillis() }
 
         onReceive<ClientboundSetTitleTextPacket> {
             if (stormStart == null || !gigaHud.enabled) return@onReceive

@@ -1,8 +1,6 @@
 package com.adm.features.impl.dungeon
 
 import com.adm.AdmMod
-import com.engineerclient.EcConfig
-import com.engineerclient.EngineerClient
 import com.engineerclient.hud.EngineerHudCache
 import com.engineerclient.skyblock.ItemWorth
 import com.adm.AdmMod.scope
@@ -102,7 +100,6 @@ object Croesus : Module(
     private val rewardChestTitle = Regex("^(Wood|Iron|Gold|Diamond|Emerald|Obsidian|Bedrock)(?: Chest)?$")
     private val menuTitle = Regex("^(?:\\(\\d+/\\d+\\) )?Croesus$")
     private val runTitle = Regex("^(?:Master )?Catacombs - ([FloorVI\\d ]*)$")
-    private val runEndLine = Regex("^\\s*(?:Master Mode )?(?:The )?Catacombs - (?:Entrance|Floor .{1,3})$")
     private val bookLine = Regex("^Enchanted Book \\(?([\\w ]+) (\\w+)\\)$")
     private val bookData = Regex("^\\{([a-zA-Z0-9_]+):(\\d+)}$")
     private val essenceLine = Regex("^(\\w+) Essence x(\\d+)$")
@@ -129,7 +126,7 @@ object Croesus : Module(
         val rewardLines = Array(rewards.size) { "  §7${rewards[it].name}: §a${"%,.0f".format(rewards[it].price)}" }
     }
 
-    // What a run's head in the Croesus menu says, read once per stack instead of every frame.
+    // Parsed once per stack, not per frame.
     private class RunHead(val claimed: Boolean, val keyUsed: Boolean, val stateColor: Int, val kismetUsed: Boolean)
     private val NOT_A_RUN = RunHead(false, false, 0, false)
 
@@ -153,7 +150,6 @@ object Croesus : Module(
     private var countedThisRun = false
     private var countShown = -1
     private var countLine = ""
-    @Volatile private var runProfit = 0.0
 
     private const val MAX_CHESTS = 60
     private const val WIPE_LINE = "Warning! The instance will close in 10s."
@@ -254,7 +250,7 @@ object Croesus : Module(
         }
 
         onReceive<ClientboundPlayerInfoUpdatePacket> {
-            // Unknown: the tab list can come before the location on joining.
+            // Unknown: tab list can precede location on join.
             val area = LocationUtils.currentArea
             if (area !== Island.Dungeon && area !== Island.DungeonHub && area !== Island.Unknown && area !== Island.SinglePlayer) return@onReceive
             val actions = actions()
@@ -273,22 +269,15 @@ object Croesus : Module(
                 countedThisRun = true
                 setChestCount(openedChests + 1)
             } else if (message == WIPE_LINE && countedThisRun) {
-                // A wiped run gives no chest.
+                // Wiped run -> no chest.
                 countedThisRun = false
                 setChestCount(openedChests - 1)
-            } else if (runEndLine.containsMatchIn(message)) {
-                val total = ItemWorth.coins(runProfit)
-                val color = if (runProfit >= 0) "§2" else "§c"
-                EngineerClient.msg("§7Run profit: ${color}${total}§7 (${openedChests} chests)")
-                runProfit = 0.0
-                openedChests = 0
-                countedThisRun = false
             }
         }
 
         on<LevelEvent.Load> { countedThisRun = false }
 
-        on<FloorEnterEvent> { openedLines = emptyList(); runProfit = 0.0; openedChests = 0 }
+        on<FloorEnterEvent> { openedLines = emptyList() }
 
         on<GuiEvent.SlotClick> {
             if (viewOf(screen) != View.REWARD_CHEST) return@on
@@ -307,7 +296,6 @@ object Croesus : Module(
     }
 
     private fun recordOpened(title: String, profit: Double) {
-        runProfit += profit
         val line = "§f$title§7: ${if (profit >= 0) "§2+" else "§c"}${"%,.0f".format(profit)}"
         openedLines = (openedLines + line).takeLast(10)
     }
@@ -456,7 +444,7 @@ object Croesus : Module(
         TextColor.DARK_PURPLE.value to "EPIC", TextColor.GOLD.value to "LEGENDARY", TextColor.LIGHT_PURPLE.value to "MYTHIC",
     )
 
-    // A pet's tier is only in the colour of its name.
+    // Pet tier only in name colour.
     private fun petTier(line: Component): String? {
         var color: Int? = null
         line.visit(FormattedText.StyledContentConsumer<Unit> { style, piece ->

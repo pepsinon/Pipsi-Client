@@ -24,10 +24,6 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
-/**
- * Unified per-entity state machine replacing fragmented extraction/submit/vertex caches.
- * Tracks culling bounds, hologram-only text state, legacy fallback state, and GPU region residency.
- */
 public final class EntityResident implements ResidentEntry {
    public enum Mode {
       DYNAMIC,
@@ -44,6 +40,7 @@ public final class EntityResident implements ResidentEntry {
    public RenderStateCache.@Nullable Entry legacyEntry;
    public @Nullable RegionCell cell;
    public @Nullable RigidMesh rigidMesh;
+   public int rigidWorldEpoch;
    public double rigidCaptureX;
    public double rigidCaptureY;
    public double rigidCaptureZ;
@@ -102,18 +99,16 @@ public final class EntityResident implements ResidentEntry {
       this.sectionKey = SectionPos.asLong(entity.blockPosition());
    }
 
-   /**
-    * Drops GPU region membership immediately (retiring buffers safely behind fences on rebuild)
-    * while returning the entity to {@link Mode#DYNAMIC} with zero frame delay.
-    */
+   // drops region membership now (buffers retired behind fences on rebuild); back to DYNAMIC same frame
    public void invalidateGeometry() {
       if (this.cell != null) {
          GpuRegionBatchManager.unregisterResident(this, this.cell);
          this.cell = null;
       }
       if (this.rigidMesh != null) {
-         RigidGpuBatchManager.releaseMesh(this.rigidMesh);
+         RigidGpuBatchManager.releaseMesh(this.rigidMesh, this.rigidWorldEpoch);
          this.rigidMesh = null;
+         this.rigidWorldEpoch = 0;
       }
       this.gpuSlices = Collections.emptyList();
       if (this.mode == Mode.RETAINED_GPU
@@ -146,8 +141,7 @@ public final class EntityResident implements ResidentEntry {
    }
 
    public void onNameDataChanged() {
-      // Intentionally do NOT reset CacheHolder.aeterna$starredKnown(): in Hypixel Skyblock a mob's
-      // starred (✯) status is immutable for its lifetime; name updates are HP/status changes only.
+      // starredKnown not reset: Hypixel mob star (✯) fixed for lifetime; name updates = HP/status only
       this.dirtyName = true;
       if (this.mode == Mode.DYNAMIC || this.mode == Mode.SETTLING) {
          this.legacyEntry = null;
@@ -207,9 +201,10 @@ public final class EntityResident implements ResidentEntry {
          this.cell = null;
       }
       if (this.rigidMesh != null && this.rigidMesh != mesh) {
-         RigidGpuBatchManager.releaseMesh(this.rigidMesh);
+         RigidGpuBatchManager.releaseMesh(this.rigidMesh, this.rigidWorldEpoch);
       }
       this.rigidMesh = mesh;
+      this.rigidWorldEpoch = RigidGpuBatchManager.currentWorldEpoch();
       this.legacyEntry = null;
       this.rigidCaptureX = captureX;
       this.rigidCaptureY = captureY;

@@ -69,7 +69,7 @@ fun GuiGraphicsExtractor.fillRoom(room: DungeonRoom, color: Int) {
     }
 }
 
-// Not live: a saved map, drawn with none of the current run's state (Mimic, prediction, unknown rooms) over it.
+// not live: saved map, no current-run state (Mimic, prediction, unknown rooms) over it
 fun GuiGraphicsExtractor.renderMap(rooms: Collection<DungeonRoom>, doors: Collection<DungeonDoor>, pathHints: Collection<DungeonTile>, live: Boolean = true) {
     drawDoors(doors)
     for (room in rooms) {
@@ -261,7 +261,7 @@ fun GuiGraphicsExtractor.renderPlayers() {
         pose().popMatrix()
     }
 
-    // within a stratum fills sort under textured heads, so your marker gets its own
+    // fills sort under textured heads within a stratum -> own marker gets own stratum
     nextStratum()
     pose().pushMatrix()
     val (selfX, selfZ) = playerRenderPosition(self, IVec2(0, 0))
@@ -287,7 +287,8 @@ private const val ARROW_HALF_EXTENT = 5.0f
 private const val ARROW_OUTLINE_GROW = 0.75f
 private val arrowOutlineId = Identifier.fromNamespaceAndPath("engineerclient", "dynamic/map_arrow_outline")
 private val arrowFillId = Identifier.fromNamespaceAndPath("engineerclient", "dynamic/map_arrow_fill")
-private var arrowTexturesRegistered = false
+@Volatile private var arrowTexturesRegistered = false
+@Volatile private var precomputedArrowPixels: Pair<IntArray, IntArray>? = null
 
 private fun pointInArrowPoly(x: Float, y: Float, poly: Array<FloatArray>): Boolean {
     var inside = false
@@ -314,9 +315,7 @@ private fun distToSegmentSq(px: Float, py: Float, ax: Float, ay: Float, bx: Floa
     return dx * dx + dy * dy
 }
 
-private fun ensureArrowTextures() {
-    if (arrowTexturesRegistered) return
-    arrowTexturesRegistered = true
+private fun computeArrowPixels(): Pair<IntArray, IntArray> {
     val poly = arrayOf(
         floatArrayOf(0f, -4.25f),
         floatArrayOf(3.25f, 3.75f),
@@ -324,10 +323,11 @@ private fun ensureArrowTextures() {
         floatArrayOf(-3.25f, 3.75f),
     )
     val growSq = ARROW_OUTLINE_GROW * ARROW_OUTLINE_GROW
-    val imgOutline = NativeImage(ARROW_TEX_SIZE, ARROW_TEX_SIZE, true)
-    val imgFill = NativeImage(ARROW_TEX_SIZE, ARROW_TEX_SIZE, true)
+    val outline = IntArray(ARROW_TEX_SIZE * ARROW_TEX_SIZE)
+    val fill = IntArray(ARROW_TEX_SIZE * ARROW_TEX_SIZE)
     val scale = (ARROW_HALF_EXTENT * 2f) / ARROW_TEX_SIZE
     for (py in 0 until ARROW_TEX_SIZE) {
+        val row = py * ARROW_TEX_SIZE
         for (px in 0 until ARROW_TEX_SIZE) {
             var fillHits = 0
             var outlineHits = 0
@@ -353,19 +353,51 @@ private fun ensureArrowTextures() {
             }
             if (fillHits > 0) {
                 val alpha = Math.round(fillHits * (255f / 16f)).coerceIn(0, 255)
-                imgFill.setPixel(px, py, 0x00FFFFFF or (alpha shl 24))
+                fill[row + px] = 0x00FFFFFF or (alpha shl 24)
             }
             if (outlineHits > 0) {
                 val alpha = Math.round(outlineHits * (255f / 16f)).coerceIn(0, 255)
-                imgOutline.setPixel(px, py, 0x00FFFFFF or (alpha shl 24))
+                outline[row + px] = 0x00FFFFFF or (alpha shl 24)
             }
+        }
+    }
+    return outline to fill
+}
+
+fun precomputeMapArrowPixels() {
+    if (precomputedArrowPixels == null) {
+        precomputedArrowPixels = computeArrowPixels()
+    }
+}
+
+fun warmDungeonMapTextures() {
+    ensureArrowTextures()
+    mc.textureManager.getTexture(questionIcon)
+    mc.textureManager.getTexture(lcmSelfMarker)
+    MapIcons.warmTextures()
+    LcmStyle.warmTextures()
+}
+
+private fun ensureArrowTextures() {
+    if (arrowTexturesRegistered) return
+    arrowTexturesRegistered = true
+    val (outline, fill) = precomputedArrowPixels ?: computeArrowPixels().also { precomputedArrowPixels = it }
+    val imgOutline = NativeImage(ARROW_TEX_SIZE, ARROW_TEX_SIZE, true)
+    val imgFill = NativeImage(ARROW_TEX_SIZE, ARROW_TEX_SIZE, true)
+    for (py in 0 until ARROW_TEX_SIZE) {
+        val row = py * ARROW_TEX_SIZE
+        for (px in 0 until ARROW_TEX_SIZE) {
+            val o = outline[row + px]
+            if (o != 0) imgOutline.setPixel(px, py, o)
+            val f = fill[row + px]
+            if (f != 0) imgFill.setPixel(px, py, f)
         }
     }
     mc.textureManager.register(arrowOutlineId, DynamicTexture({ "ec_map_arrow_outline" }, imgOutline))
     mc.textureManager.register(arrowFillId, DynamicTexture({ "ec_map_arrow_fill" }, imgFill))
 }
 
-// Vanilla's player marker sprites, as shades of grey (0 = none, 1 = the black edge) tinted by the marker colour.
+// vanilla player marker sprites as grey shades (0=none, 1=black edge), tinted by marker colour
 private val vanillaMarker = arrayOf(
     "....1...", "...1b1..", "...1e1..", "..1efe1.", "..1fff1.", "..1efe1.", "..1beb1.", "...111..",
 )
@@ -384,12 +416,11 @@ private fun GuiGraphicsExtractor.pixelMarker(rows: Array<String>, color: Int) {
     }
 }
 
-/** Your own map marker in the chosen style, centred on the pose's origin. */
 fun GuiGraphicsExtractor.selfArrow(color: Int) {
     when (DungeonMap.pointerStyle) {
         DungeonMap.PointerStyle.VANILLA -> return pixelMarker(vanillaMarker, color)
         DungeonMap.PointerStyle.LEGACY -> return pixelMarker(legacyMarker, color)
-        // dtMap's marker, flipped the way dtMap draws it
+        // dtMap's marker, flipped as dtMap draws it
         DungeonMap.PointerStyle.LCM ->
             return blit(RenderPipelines.GUI_TEXTURED, lcmSelfMarker, 5, 5, 10f, 10f, -10, -10, 10, 10, DungeonMap.lcmPointerColor.rgba)
         DungeonMap.PointerStyle.ADM -> {}
@@ -399,7 +430,7 @@ fun GuiGraphicsExtractor.selfArrow(color: Int) {
     blit(RenderPipelines.GUI_TEXTURED, arrowFillId, -5, -5, 0f, 0f, 10, 10, 10, 10, color)
 }
 
-// Ascent's camera projection hooks this by name
+// hooked by name by Ascent's camera projection
 private fun playerRenderPosition(entity: Player?, mapPos: IVec2): Pair<Float, Float> =
     if (entity != null) mapX(entity.renderX.toFloat()) to mapX(entity.renderZ.toFloat())
     else (mapPos.x + 128) / 2f - DungeonScan.startX to (mapPos.z + 128) / 2f - DungeonScan.startY

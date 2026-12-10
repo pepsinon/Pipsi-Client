@@ -14,11 +14,8 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/**
- * Better Recorder: the bytes of every frame the client sends, as the encoder wrote them (packet id and payload, before
- * compression and encryption): where it starts at HEAD, the copy at RETURN. require = 0: a changed target only loses
- * the copy.
- */
+// Better Recorder: bytes of each outbound frame as encoder wrote them (id+payload, pre-compression/encryption); start at HEAD, copy at RETURN.
+// require = 0: changed target only loses the copy.
 @Mixin(PacketEncoder.class)
 public abstract class BrecEncoderMixin {
 

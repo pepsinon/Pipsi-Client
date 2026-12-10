@@ -7,13 +7,8 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.tan
 
-/**
- * 3D portal-frustum BFS over the dungeon's 6x6 tile grid. Pure and allocation-free on the hot path.
- *
- * Starting from ALL tiles of the camera's current room(s), keeps the entire current room unconditionally
- * and traverses OPEN_DOOR / UNKNOWN / broken-wall edges, clipping a 2D NDC screen rect through each
- * doorway's padded 3D bounding box.
- */
+// 3D portal-frustum BFS over dungeon's 6x6 tile grid; pure, alloc-free hot path. Start: all tiles of camera's room(s), kept unconditionally;
+// traverse OPEN_DOOR/UNKNOWN/broken-wall edges, clipping 2D NDC screen rect through each doorway's padded 3D box.
 object PortalRule {
     const val ROOF_Y = 105.0
     const val MAX_STEPS = 5
@@ -27,7 +22,7 @@ object PortalRule {
     private val DX = intArrayOf(1, -1, 0, 0)
     private val DZ = intArrayOf(0, 0, 1, -1)
 
-    /** Reusable scratch buffers for zero-allocation per-frame portal solving on the render thread. */
+    // reused scratch, render thread only
     class Solver {
         private val rx0 = FloatArray(DungeonFrame.TILE_COUNT)
         private val ry0 = FloatArray(DungeonFrame.TILE_COUNT)
@@ -92,7 +87,7 @@ object PortalRule {
                 }
             }
 
-            // Camera basis (Minecraft yaw: 0=+Z, 90=-X; pitch: +down, -up)
+            // camera basis (MC yaw: 0=+Z, 90=-X; pitch +down)
             val yr = Math.toRadians(yawDeg.toDouble())
             val pr = Math.toRadians(pitchDeg.toDouble())
             val fx = -sin(yr) * cos(pr)

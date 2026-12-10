@@ -1,6 +1,5 @@
 package com.engineerclient.mixin;
 
-import com.adm.features.impl.render.HudTheme;
 import com.engineerclient.misc.ScoreboardLines;
 import com.engineerclient.render.ScoreboardNametags;
 import com.engineerclient.render.Visibility;
@@ -36,15 +35,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 
-/**
- * The scoreboard line hider's one hook: the sidebar renderer asking the scoreboard which score
- * entries it has to draw. Handing back a shorter list is the whole mechanism — the renderer then
- * measures and boxes only the lines that are left, so a hidden line leaves no gap and the sidebar
- * shrinks around it.
- *
- * Nothing else sees this. The scoreboard itself is untouched, so ADM's area detection and
- * anything else reading the sidebar still get every line; they just are not drawn.
- */
+// Scoreboard line hider's sole hook: returning fewer entries makes renderer measure/box only those -> no gaps, sidebar shrinks. Scoreboard untouched -> ADM area detection etc. still see all lines.
 @Mixin(Hud.class)
 public abstract class ScoreboardSidebarMixin {
 
@@ -115,16 +106,12 @@ public abstract class ScoreboardSidebarMixin {
         try {
             return ScoreboardLines.INSTANCE.visibleEntries(scoreboard, objective);
         } catch (Throwable t) {
-            // a broken pattern must never cost you the sidebar mid-run
+            // broken pattern must never cost the sidebar mid-run
             return scoreboard.listPlayerScores(objective);
         }
     }
 
-    /**
-     * The sidebar's title ("SKYBLOCK") is drawn from the objective rather than from a score entry,
-     * so filtering the lines cannot reach it. Handing back an empty component removes the text
-     * without touching the objective itself.
-     */
+    // Title ("SKYBLOCK") drawn from objective, not entries -> blanked here as empty component, objective untouched.
     @Redirect(
         method = "displayScoreboardSidebar",
         at = @At(
@@ -193,10 +180,9 @@ public abstract class ScoreboardSidebarMixin {
             int x2 = graphics.guiWidth() - 3 + 2;
             int top = bottom - totalHeight;
 
-            int bodyColor = ScoreboardNametags.sidebarFill(HudTheme.scoreboardBack(Visibility.sidebarBack(this.minecraft.options.getBackgroundColor(0.3F), false), false));
-            int titleColor = ScoreboardNametags.sidebarFill(HudTheme.scoreboardBack(Visibility.sidebarBack(this.minecraft.options.getBackgroundColor(0.4F), true), true));
+            int bodyColor = ScoreboardNametags.sidebarFill(Visibility.sidebarBack(this.minecraft.options.getBackgroundColor(0.3F), false));
+            int titleColor = ScoreboardNametags.sidebarFill(Visibility.sidebarBack(this.minecraft.options.getBackgroundColor(0.4F), true));
             boolean shadow = Visibility.sidebarShadow(false);
-            int textColor = HudTheme.scoreboardText(-1);
 
             int titleTop = top - lineHeight - 1;
             int titleBottom = top - 1;
@@ -211,16 +197,16 @@ public abstract class ScoreboardSidebarMixin {
             graphics.fill(x1 - 2, titleBottom, x2, bottom, bodyColor);
 
             if (sidebar.titleWidth > 0) {
-                graphics.text(font, sidebar.titleVisual, x1 + sidebar.maxWidth / 2 - sidebar.titleWidth / 2, top - lineHeight, textColor, shadow);
+                graphics.text(font, sidebar.titleVisual, x1 + sidebar.maxWidth / 2 - sidebar.titleWidth / 2, top - lineHeight, -1, shadow);
             }
             for (int i = 0; i < rowCount; i++) {
                 PreparedRow row = sidebar.rows[i];
                 int y = bottom - (rowCount - i) * lineHeight;
                 if (row.nameWidth > 0) {
-                    graphics.text(font, row.nameVisual, x1, y, textColor, shadow);
+                    graphics.text(font, row.nameVisual, x1, y, -1, shadow);
                 }
                 if (row.scoreWidth > 0) {
-                    graphics.text(font, row.scoreVisual, x2 - row.scoreWidth, y, textColor, shadow);
+                    graphics.text(font, row.scoreVisual, x2 - row.scoreWidth, y, -1, shadow);
                 }
             }
             ci.cancel();
@@ -280,11 +266,6 @@ public abstract class ScoreboardSidebarMixin {
     @WrapOperation(method = "displayScoreboardSidebar", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/GuiGraphicsExtractor;fill(IIIII)V"))
     private void ec$sidebarFill(GuiGraphicsExtractor graphics, int x1, int y1, int x2, int y2, int color, Operation<Void> original) {
         if (ScoreboardNametags.drawing) ScoreboardNametags.fillSeen(Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2));
-        original.call(graphics, x1, y1, x2, y2, ScoreboardNametags.sidebarFill(HudTheme.scoreboardBack(color, false)));
-    }
-
-    @WrapOperation(method = "displayScoreboardSidebar", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/GuiGraphicsExtractor;text(Lnet/minecraft/client/gui/Font;Lnet/minecraft/network/chat/Component;IIIZ)V"))
-    private void ec$sidebarText(GuiGraphicsExtractor graphics, Font font, Component text, int x, int y, int color, boolean shadow, Operation<Void> original) {
-        original.call(graphics, font, text, x, y, HudTheme.scoreboardText(color), shadow);
+        original.call(graphics, x1, y1, x2, y2, ScoreboardNametags.sidebarFill(color));
     }
 }

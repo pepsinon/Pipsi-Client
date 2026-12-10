@@ -3,7 +3,7 @@ package com.adm.features.impl.boss
 import com.engineerclient.dungeon.ClearInfo
 import com.adm.events.LevelEvent
 import com.adm.events.MessageEvent
-import com.adm.events.core.EventBus
+import com.adm.events.core.SubscribeWhile
 import com.adm.events.core.on
 import com.adm.utils.*
 import com.adm.utils.skyblock.dungeon.DungeonUtils
@@ -11,7 +11,6 @@ import net.minecraft.network.chat.ClickEvent
 import net.minecraft.network.chat.Component
 import net.minecraft.network.chat.HoverEvent
 
-/** Clear Info's Extra Stats: Hypixel's end of run stats as one message. */
 object ExtraStats {
     enum class TeamStats(val personal: Boolean = false, val team: Boolean = false) {
         OFF,
@@ -21,7 +20,6 @@ object ExtraStats {
     }
 
     private const val SHOW_EXTRA_STATS = "                             > EXTRA STATS <"
-    // Every stats line starts, after its indent, with one of these.
     private const val LEADS = "☠T+MCS▬ADE"
 
     private val defeated = Regex("^\\s*☠ Defeated (.+) in 0?([\\dhms ]+?)\\s*(\\(NEW RECORD!\\))?$")
@@ -34,7 +32,7 @@ object ExtraStats {
     private val deathsLine = Regex("^\\s*(Deaths: (\\d+))$")
     private val secretsLine = Regex("^\\s*(Secrets Found: (\\d+))$")
 
-    // Hidden but not read.
+    // Hidden, not parsed.
     private val hiddenOnly = arrayOf(
         Regex("^\\s*(Master Mode)? ?(?:The)? Catacombs - (Entrance|Floor .{1,3})$"),
         Regex("^▬+$"),
@@ -45,13 +43,13 @@ object ExtraStats {
     )
 
     private val run = RunStats()
-    /** How many summaries have printed: Clear Breakdown posts after this run's. */
+    // Read by Clear Breakdown: posts after this run's summary.
     @Volatile var summaries = 0
         private set
 
     fun install() {
         on<MessageEvent.Chat> {
-            if (!DungeonUtils.inDungeons || !ClearInfo.extraStatsOn) return@on
+            if (!DungeonUtils.inDungeons) return@on
             if (message == SHOW_EXTRA_STATS) return@on sendCommand("showextrastats")
             if (!mayBeStatsLine(message)) return@on
             if (read(message)) cancel()
@@ -59,10 +57,10 @@ object ExtraStats {
         }
 
         on<LevelEvent.Load> { run.reset() }
-        EventBus.subscribe(this)
+        SubscribeWhile.add(this, { run.reset() }) { ClearInfo.extraStatsOn }
     }
 
-    // Java's \s: these six, nothing else.
+    // = Java regex \s: exactly these six.
     private fun mayBeStatsLine(s: String): Boolean {
         for (c in s) {
             if (c == ' ' || c == '\t' || c == '\n' || c == '\u000B' || c == '\u000C' || c == '\r') continue
@@ -103,7 +101,7 @@ object ExtraStats {
         }
         killsLine.find(line)?.let {
             run.enemyKill = (it.groupValues[2].toIntOrNull() ?: 0).toString() + pb(it.groupValues[3])
-            // after the damage line when Hypixel sent one
+            // after damage line if Hypixel sent one
             run.combatStats.add(minOf(1, run.combatStats.size), "§b${it.groupValues[1]}")
             return it.value.length == line.length
         }

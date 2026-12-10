@@ -2,9 +2,7 @@ package io.github.aeterna.residency;
 
 import org.jspecify.annotations.Nullable;
 
-/**
- * Mixin duck interface storing {@link SkullBlockResident} directly on {@code SkullBlockEntity}.
- */
+// mixin duck on SkullBlockEntity
 public interface SkullResidentHolder {
    @Nullable SkullBlockResident aeterna$skullResident();
 

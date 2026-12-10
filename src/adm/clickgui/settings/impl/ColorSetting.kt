@@ -136,13 +136,13 @@ class ColorSetting(
         const val PICKER_HEIGHT = 112
         const val BAR_WIDTH = 10
         const val MARKER_RADIUS = 4f
-        val BAR_CORNERS = Corners(0f)
+        val BAR_CORNERS = Corners(2f)
 
         const val FIELD_HEIGHT = 16
         const val HEX_WIDTH = 60
         const val FAVORITE_SLOTS = 4
         const val FAVORITES_WIDTH = FAVORITE_SLOTS * FIELD_HEIGHT + (FAVORITE_SLOTS - 1) * GAP
-        const val FAVORITE_RADIUS = 0f
+        const val FAVORITE_RADIUS = 3f
 
         const val SWATCH_WIDTH = 22
         const val SWATCH_HEIGHT = 12
@@ -164,7 +164,7 @@ private fun UiNode.dragArea(onMove: (fx: Float, fy: Float) -> Unit): UiNode {
 
 private fun GuiGraphicsExtractor.barMarker(bar: UiNode, progress: Float) {
     val markerY = (bar.y + progress * bar.height).roundToInt()
-    roundedRect(bar.x - 1, markerY - 2, bar.right + 1, markerY + 2, Colors.WHITE.rgba, 0f)
+    roundedRect(bar.x - 1, markerY - 2, bar.right + 1, markerY + 2, Colors.WHITE.rgba, 2f)
 }
 
 fun Char.isHex() = isDigit() || this in 'a'..'f' || this in 'A'..'F'

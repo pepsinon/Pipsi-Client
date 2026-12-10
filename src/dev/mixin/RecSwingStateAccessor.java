@@ -4,10 +4,7 @@ import net.minecraft.world.entity.LivingEntity;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Accessor;
 
-/**
- * A swing's progress: ticks since it started and the animation fraction (what swingTime and
- * attackAnim were up to 26.2), for the Dungeon Recorder's me line (PlayerState).
- */
+// swing ticks-since-start + anim fraction (= swingTime/attackAnim through 26.2), for Dungeon Recorder me line (PlayerState)
 @Mixin(LivingEntity.SwingState.class)
 public interface RecSwingStateAccessor {
 

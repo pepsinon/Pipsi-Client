@@ -15,11 +15,7 @@ import com.adm.utils.skyblock.dungeon.M7Phases
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import java.nio.ByteBuffer
 
-/**
- * A warning when a chosen P3 terminal is done. Hypixel's chat says who, not which: the which comes from that player's
- * game, as an event over the party link ([KIND]: [15][1][terminal 0-16], sent by whoever finished it) or else from the
- * terminal their Term Progress last said they had open.
- */
+// Warn when chosen P3 terminal done. Hypixel chat says who, not which: which = party link event from finisher ([KIND]: [15][1][terminal 0-16]), else terminal their Term Progress last reported open.
 object TermDoneWarning {
     const val KIND = 15
     private const val TERMINAL_DONE = 1
@@ -33,6 +29,8 @@ object TermDoneWarning {
     private var shown = ""
     private var shownUntil = 0L
 
+    fun showing() = TerminalSection.doneWarningOn && System.currentTimeMillis() < shownUntil
+
     fun draw(g: GuiGraphicsExtractor, example: Boolean): Pair<Int, Int> {
         val s = when {
             example -> "§a§lS2 T4 done §7(Player)"
@@ -45,7 +43,7 @@ object TermDoneWarning {
 
     fun install() {
         PoseShare.onExtra(KIND) { sender, b -> EngineerClient.safely("term done") { heard(sender, b) } }
-        // Warning off or not: teammates hear from here which terminal you finished.
+        // Always sent (warning on or off): teammates learn which terminal you finished.
         listen {
             on<P3Terminals.DoneBy> {
                 if (!name.equals(mc.user.name, ignoreCase = true)) warn(terminal, name)

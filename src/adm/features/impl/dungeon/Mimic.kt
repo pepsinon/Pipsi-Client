@@ -19,12 +19,14 @@ import net.minecraft.world.level.Level
 import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.phys.AABB
 import com.adm.events.MessageEvent
+import com.adm.events.core.SubscribeWhile
 import com.adm.events.core.on
 import com.adm.events.core.onReceive
 import com.adm.features.Module
 import com.adm.utils.skyblock.dungeon.DungeonListener
 import com.adm.utils.skyblock.dungeon.DungeonUtils
 import java.util.IdentityHashMap
+import java.lang.ref.WeakReference
 import net.minecraft.network.protocol.game.ClientboundSoundPacket
 import net.minecraft.sounds.SoundEvents
 
@@ -41,15 +43,14 @@ object Mimic : Module(
 
     private const val BAT_LINE = "A Bat has been slain. +1 Bonus Score"
 
-    /** Trapped chests on secret chest spots, found as the rooms come in, with the box drawn on each. */
     private val chests = HashMap<BlockPos, AABB>()
-    /** Boxed the moment their block entity arrived, before their room's chest spots could say whether they are secret chests. */
+    // boxed on BE arrival, before room chest spots can confirm secret
     private val unconfirmed = HashSet<BlockPos>()
     private class RoomSpots(val tiles: Int, val rotation: RoomRotation?, val clay: BlockPos?, val spots: List<BlockPos>)
     private val roomSpots: MutableMap<DungeonRoom, RoomSpots> = IdentityHashMap()
-    /** Chest spots already looked at while loaded; a trapped chest arriving there later comes through the block entity hook. */
+    // spots already scanned while loaded; later trapped chest here comes via BE hook
     private val checked = HashSet<BlockPos>()
-    /** Every room's chest spots have been looked at, so only hook arrivals are left to confirm. */
+    // all rooms' spots scanned -> only BE-hook arrivals left to confirm
     private var settled = false
     private var ticks = 0
     private var batX = 0.0
@@ -58,23 +59,35 @@ object Mimic : Module(
     private var batAt = 0L
     private var batLineAt = 0L
 
+    // chest highlight listeners only while it is on
+    private object ChestWatch {
+        private var offIn = WeakReference<Any?>(null)
+
+        init {
+            on<LevelEvent.Load> { clearChests() }
+
+            on<TickEvent.End> {
+                if (!DungeonUtils.inClear || DungeonUtils.mimicKilled || ++ticks % 10 != 0) return@on
+                findChests()
+            }
+
+            on<RenderExtractEvent> {
+                if (chests.isEmpty() || !DungeonUtils.inClear || DungeonUtils.mimicKilled) return@on
+                for (box in chests.values) drawFilledBox(box, chestColor, depth = true)
+            }
+            // back on after a world load missed while off -> cleared as that load would have
+            SubscribeWhile.add(this, { if (offIn.get() !== mc.level) clearChests() }, { unsettle(); offIn = WeakReference(mc.level) }) { chestHighlightOn }
+        }
+    }
+
+    private fun clearChests() {
+        chests.clear()
+        unconfirmed.clear()
+        unsettle()
+    }
+
     init {
-        on<LevelEvent.Load> {
-            chests.clear()
-            unconfirmed.clear()
-            unsettle()
-        }
-
-        on<TickEvent.End> {
-            if (!chestHighlight) { if (settled || roomSpots.isNotEmpty()) unsettle(); return@on }
-            if (!DungeonUtils.inClear || DungeonUtils.mimicKilled || ++ticks % 10 != 0) return@on
-            findChests()
-        }
-
-        on<RenderExtractEvent> {
-            if (chests.isEmpty() || !chestHighlight || !DungeonUtils.inClear || DungeonUtils.mimicKilled) return@on
-            for (box in chests.values) drawFilledBox(box, chestColor, depth = true)
-        }
+        ChestWatch
 
         onReceive<ClientboundSoundPacket> {
             if (!isSecretBat(this) || sound.value() != SoundEvents.BAT_DEATH) return@onReceive
@@ -94,18 +107,18 @@ object Mimic : Module(
         }
     }
 
-    // Secret bats squeak at a tenth of the usual volume.
+    // secret bats squeak at 0.1x usual volume
     fun isSecretBat(p: ClientboundSoundPacket): Boolean {
         if (p.volume != 0.1f) return false
         val sound = p.sound.value()
         return sound == SoundEvents.BAT_HURT || sound == SoundEvents.BAT_DEATH
     }
 
-    // This client's own "Bat Killed!" echo: the bat it calls is already credited from the line.
+    // own "Bat Killed!" echo: its bat already credited from the line
     fun ownBatCall(name: String): Boolean =
         enabled && System.currentTimeMillis() - batLineAt < 5000 && name == mc.player?.gameProfile?.name
 
-    // The line doesn't name the killer, so it goes to whoever stood closest to the last bat that died.
+    // line omits killer -> credit player nearest last dead bat
     private fun batKiller(): String? {
         if (System.currentTimeMillis() - batAt > 3000) return null
         val me = mc.player ?: return null
@@ -191,7 +204,7 @@ object Mimic : Module(
         }
     }
 
-    // An empty spot list only means "no secret chests" once the room and its rotation are known.
+    // empty spot list = no secret chests only once room+rotation known
     private fun identified(room: DungeonRoom): Boolean =
         room.data != null && room.rotation != null && (room.shape != RoomShape.OneByOne || room.clayPos != null || room.data?.name == "Fairy")
 

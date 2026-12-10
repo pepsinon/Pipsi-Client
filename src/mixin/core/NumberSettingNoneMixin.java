@@ -8,10 +8,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/**
- * POV Previews' Sharing FPS at its lowest reads "off" on its slider (nothing is shared there): the text ADM shows comes
- * from NumberSetting.format, worked out whenever the value is set.
- */
+// POV Previews Sharing FPS min shows "off". ADM slider text = NumberSetting.format, computed on set.
 @Mixin(value = NumberSetting.class, remap = false)
 public class NumberSettingNoneMixin {
     @Inject(method = "format", at = @At("RETURN"), cancellable = true, remap = false)

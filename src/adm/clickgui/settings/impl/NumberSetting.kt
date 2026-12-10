@@ -153,4 +153,4 @@ private fun Slider(value: Float, onValueChange: (Float) -> Unit): UiNode {
 }
 
 private const val TRACK_HEIGHT = 6
-private val TRACK_CORNERS = Corners(0f)
+private val TRACK_CORNERS = Corners(3f)

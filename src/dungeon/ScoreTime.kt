@@ -8,11 +8,10 @@ import com.adm.events.core.SubscribeWhile
 import com.adm.events.core.on
 import com.adm.utils.skyblock.dungeon.DungeonUtils
 
-/** Clear Info's Score Time: the run time when it reaches S (270) and the S+ secrets. */
 object ScoreTime {
     private var saidS = false
     private var saidSecrets = false
-    /** The world it was switched off in: a world load missed since then starts over. */
+    // World it was switched off in; a world load missed since -> restart.
     private var offIn = java.lang.ref.WeakReference<Any?>(null)
 
     fun install() {
@@ -20,19 +19,11 @@ object ScoreTime {
             saidS = false
             saidSecrets = false
         }
-        // The secret count, the secrets needed and the boss state all move the score, so a score change is when to look.
+        // Secrets, needed secrets, boss state all move score -> score change = check trigger. S = 270.
         on<ScoreUpdateEvent> {
-            if (!saidS && score >= 270 && DungeonUtils.inDungeons) {
+            if (!saidS && score >= 270 && ClearInfo.showS && DungeonUtils.inDungeons) {
                 saidS = true
-                val time = DungeonUtils.dungeonTime
-                mc.execute {
-                    if (ClearInfo.sAlert) {
-                        com.adm.utils.alert(ClearInfo.sAlertText.replace('&', '§'))
-                        com.adm.utils.modMessage("§bS §ascore reached in §6$time")
-                        if (ClearInfo.party270) com.engineerclient.party.PartyChat.say("S score ($time)")
-                    }
-                }
-                if (!ClearInfo.sAlert && ClearInfo.showS && ClearInfo.scoreTimeOn) say(ClearInfo.sText)
+                mc.execute { say(ClearInfo.sText) }
             }
             if (!saidSecrets && ClearInfo.showMinSecrets && DungeonUtils.inClear && secretsMet()) {
                 saidSecrets = true
@@ -40,7 +31,7 @@ object ScoreTime {
             }
         }
         SubscribeWhile.add(this, { if (offIn.get() !== mc.level) { saidS = false; saidSecrets = false } }, { offIn = java.lang.ref.WeakReference(mc.level) }) {
-            ClearInfo.enabled && (ClearInfo.sAlert || (ClearInfo.scoreTimeOn && (ClearInfo.showS || ClearInfo.showMinSecrets)))
+            ClearInfo.scoreTimeOn && (ClearInfo.showS || ClearInfo.showMinSecrets)
         }
     }
 
@@ -59,7 +50,7 @@ object ScoreTime {
         ClearInfo.scoreSound.play()
     }
 
-    // "1h 2m 3s" style; -1 when there is no number followed by h, m or s.
+    // "1h 2m 3s"; -1 if no number+h/m/s.
     private fun runSeconds(time: String): Int {
         var total = 0
         var value = 0

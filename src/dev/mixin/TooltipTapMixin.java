@@ -15,14 +15,8 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/**
- * Tooltips as they are about to be drawn, for the Dungeon Recorder (ScreenCapture): the lines after
- * every mod has added to or rewritten them, which is not what the item's own lore says. Both
- * Component-list entry points (item tooltips) and the three FormattedCharSequence-list ones (widget
- * and button tooltips, every single-Component overload, mods' text) are hooked; none calls another,
- * so nothing is written twice. ScreenCapture writes a tooltip only when it changes.
- * Read only; require = 0 so a changed target can never stop the game from starting.
- */
+// Recorder (ScreenCapture) tooltip lines after all mods edited them (!= item lore). Hooks both Component-list (items) and 3 FormattedCharSequence-list
+// (widgets, single-Component overloads, mod text) entry points; none calls another -> no double write. require=0: never blocks startup.
 @Mixin(GuiGraphicsExtractor.class)
 public class TooltipTapMixin {
 

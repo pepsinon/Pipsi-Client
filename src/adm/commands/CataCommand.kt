@@ -4,6 +4,7 @@ import com.github.stivais.commodore.Commodore
 import com.github.stivais.commodore.utils.GreedyString
 import com.adm.AdmMod.mc
 import com.adm.AdmMod.scope
+import com.adm.features.impl.dungeon.BetterPartyFinder
 import com.adm.utils.*
 import com.adm.utils.network.hypixelapi.HypixelData
 import com.adm.utils.network.hypixelapi.RequestUtils
@@ -19,6 +20,10 @@ val cataCommand = Commodore("cata", "catacombs", "catacomb") {
             fetchAndDisplayCataStats(RequestUtils.getProfile(name))
         }
     }
+}
+
+val pfsCommand = Commodore("pfs") {
+    runs { playerName: String? -> BetterPartyFinder.lookup(playerName ?: mc.user.name) }
 }
 
 fun fetchAndDisplayCataStats(result: Result<HypixelData.PlayerInfo>) {
@@ -52,7 +57,7 @@ private fun buildCataSecretsWatcherLine(dungeons: HypixelData.DungeonsData, bloo
 
     return hoverText("§7Cata: §e${cata.level.toFixed()}",
         Component.literal("§7Catacombs Level\n§7XP: §b${formatNumber(cata.experience.toString())}"))
-        .append(hoverText(" §8| §7Secrets: §e$secrets §8(§b${dungeons.avrSecrets.toFixed(1)}§8)",
+        .append(hoverText(" §8| §7Secrets: §e$secrets §8(§b${dungeons.avrSecrets.toFixed(1)}§7/run§8)",
             Component.literal("§7Total Secrets: §e$secrets\n§7Total Runs: §b${dungeons.totalRuns}\n§7Average: §a${dungeons.avrSecrets.toFixed()}")))
         .append(hoverText(" §8| §7Blood: §c$watcherKills",
             Component.literal("§7Total Watcher Kills: §c$watcherKills\n§7Blood Mobs Killed: §5${formatNumber(bloodMobKills.toString())}")))
@@ -74,19 +79,21 @@ private fun buildClassLevelsLine(dungeons: HypixelData.DungeonsData) =
 
 private fun buildFloorHover(dungeonType: HypixelData.DungeonTypeData, title: String, floorPrefix: String) =
     Component.literal(title).apply {
-        (1..7).forEach { floor ->
-            val key = "$floor"
-            val sPlusMs = dungeonType.fastestTimeSPlus[key]?.toLong() ?: 0
-            val bestMs = dungeonType.fastestTimes[key]?.toLong() ?: 0
-            val comps = dungeonType.tierComps[key]?.toInt() ?: 0
-            val timeStr = when {
-                sPlusMs > 0 -> "§a${formatTime(sPlusMs, 2)}"
-                bestMs > 0 -> "§7${formatTime(bestMs, 2)}"
-                else -> "§8None"
-            }
-            append(Component.literal("\n$floorPrefix$floor: $timeStr §8(§b$comps§8)"))
-        }
+        (1..7).forEach { floor -> append(Component.literal("\n" + floorLine(dungeonType, floor, floorPrefix))) }
     }
+
+fun floorLine(type: HypixelData.DungeonTypeData, floor: Int, prefix: String): String {
+    val key = "$floor"
+    val sPlusMs = type.fastestTimeSPlus[key]?.toLong() ?: 0
+    val bestMs = type.fastestTimes[key]?.toLong() ?: 0
+    val comps = type.tierComps[key]?.toInt() ?: 0
+    val timeStr = when {
+        sPlusMs > 0 -> "§a${formatTime(sPlusMs, 2)}"
+        bestMs > 0 -> "§7${formatTime(bestMs, 2)}"
+        else -> "§8None"
+    }
+    return "$prefix$floor: $timeStr §8(§b$comps§8)"
+}
 
 private fun buildFloorTimesLine(types: HypixelData.DungeonTypes, member: HypixelData.MemberData) =
     Component.literal("§7Floors: ")

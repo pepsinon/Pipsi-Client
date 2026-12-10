@@ -7,7 +7,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/** i4 Aim's Auto Zoom: narrows the world's FOV (not the hand's) while you look at the i4 board. */
+// i4 Aim Auto Zoom: narrows world FOV (not hand's) while looking at i4 board
 @Mixin(Camera.class)
 public class CameraFovMixin {
 

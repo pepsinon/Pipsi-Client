@@ -10,19 +10,13 @@ import net.minecraft.world.inventory.ContainerInput
 import net.minecraft.world.inventory.Slot
 import net.minecraft.world.item.ItemStack
 
-/**
- * One open terminal. What the server last said ([keys], a small number per slot) plus the clicks it hasn't answered yet
- * ([pending]) make what's shown. A click is answered when its slot turns into what that click makes it; a slot that turns
- * into anything else drops the clicks waiting on it. Only the server's own ticks undo a click: while it's frozen it can't
- * have refused one.
- */
+// Shown = server [keys] (small int/slot) + unanswered [pending] clicks. Click answered when slot becomes what click makes it; other change drops clicks waiting on it. Only server ticks undo a click (frozen server can't have refused).
 abstract class TerminalHandler(val type: TerminalTypes) {
     val timeOpened = System.currentTimeMillis()
-    /** Server ticks since it opened, counted on the network thread. */
+    // Counted on the network thread.
     @Volatile var ticksOpened = 0
-    /** Clicks left, in order (a Rubix slot once per click); read by party sharing and the recorder. */
+    // Remaining clicks in order (Rubix slot repeated per click); read by party sharing + recorder.
     val solution = ArrayList<Int>()
-    /** Clicks sent and not yet answered: slot and container button. */
     val clickedSlots = ArrayList<Pair<Int, Int>>()
     var lastClickTime = 0L
     var ready = false
@@ -31,35 +25,37 @@ abstract class TerminalHandler(val type: TerminalTypes) {
     val area = type.windowSize - 9
     protected val items: Array<ItemStack> = Array(area) { ItemStack.EMPTY }
     protected val keys = IntArray(area) { NONE }
-    /** Keys with the pending clicks played on top: what's drawn and what clicks are checked against. */
+    // keys + pending clicks; drawn + click-checked against.
     protected val shown = IntArray(area) { NONE }
-    /** Slots the server took a click on, for terminals whose items don't say so. */
+    // For terminals whose items don't say so.
     protected val done = BooleanArray(area)
 
     private class Pending(val slot: Int, val button: Int, val at: Int, val seq: Int) {
-        /** The tick a later click was answered in, -1 before. */
         var passed = -1
     }
     private val pending = ArrayList<Pending>()
     private var seq = 0
-    /** The slot clicked last, -1 before any. */
     var lastClicked = -1
         protected set
+    // Distinct remaining targets in fastest click order (ClickRoute); empty for fixed-order terminals.
+    val route = ArrayList<Int>()
+    private var routeMask = -1L
+    private var routeFrom = -1
+    protected open val routed = true
     private val received = BooleanArray(area)
 
-    /** Still filling: solved, shown and clicked slot by slot as the items arrive (Rubix needs every pane to pick its color). */
+    // Still filling: solved/shown/clicked per slot as items arrive (Rubix needs every pane to pick its color).
     val early get() = !ready && type.loadsEarly
 
     protected abstract fun key(item: ItemStack): Int
-    /** The key a slot has after a click on it. */
     protected open fun next(key: Int, button: Int): Int = NONE
-    /** Select and Starts With: any update to a clicked slot answers it (their items don't always change visibly). */
+    // Select/Starts With: items don't always change visibly -> any update to clicked slot answers it.
     protected open val anyUpdateAnswers = false
     protected abstract fun canClickShown(slot: Int, button: Int): Boolean
     protected abstract fun buildSolution(out: ArrayList<Int>)
     protected open fun onReady() {}
 
-    /** Server items for [only] (a single set slot) or the whole window (-1). Game thread. */
+    // only = single set slot, -1 = whole window. Game thread.
     fun update(slots: List<Slot>, only: Int) {
         if (slots.size < area || only >= area) return
         val range = if (only >= 0) only..only else 0 until area
@@ -76,7 +72,7 @@ abstract class TerminalHandler(val type: TerminalTypes) {
         }
         for (p in pending) if (p.seq < answeredSeq && p.passed < 0) p.passed = ticksOpened
         if (!ready) {
-            // Only what was sent to this terminal counts: a reused window still holds the last one's items.
+            // A reused window still holds the last terminal's items.
             if (only < 0) received.fill(true) else received[only] = true
             if (layoutReceived()) {
                 ready = true
@@ -86,7 +82,6 @@ abstract class TerminalHandler(val type: TerminalTypes) {
         if (pending.size != before || ready || early) recompute()
     }
 
-    /** The answer [newKey] for slot [i]: returns the latest answered click's seq, or -1. */
     private fun answer(i: Int, oldKey: Int, newKey: Int, updated: Boolean): Int {
         if (pending.isEmpty()) return -1
         val mine = pending.filter { it.slot == i }
@@ -109,14 +104,13 @@ abstract class TerminalHandler(val type: TerminalTypes) {
         return -1
     }
 
-    /** Every slot the puzzle can use has arrived; the filler after it doesn't matter. */
     private fun layoutReceived(): Boolean {
         val l = type.layout
         for (r in l[0] until l[0] + l[2]) for (c in l[1] until l[1] + l[3]) if (!received[r * 9 + c]) return false
         return true
     }
 
-    /** Each client tick: puts back the clicks the server didn't take. */
+    // Per client tick: revert clicks server didn't take.
     fun tick() {
         val now = ticksOpened
         if (pending.removeAll { now - it.at > UNANSWERED_TICKS || it.passed >= 0 && now - it.passed > PASSED_TICKS }) recompute()
@@ -127,23 +121,38 @@ abstract class TerminalHandler(val type: TerminalTypes) {
         for (p in pending) shown[p.slot] = next(shown[p.slot], p.button)
         solution.clear()
         if (ready || early) buildSolution(solution)
+        if (routed) updateRoute()
         clickedSlots.clear()
         for (p in pending) clickedSlots.add(p.slot to containerButton(p.button))
     }
 
-    /** The window closed: nothing here is read again but the type and times. */
+    // A fastest route's tail is the fastest from its next stop, so clicking the head only drops it; anything else replans.
+    private fun updateRoute() {
+        var mask = 0L
+        for (s in solution) mask = mask or (1L shl s)
+        if (mask == routeMask && lastClicked == routeFrom) return
+        val head = route.firstOrNull() ?: -1
+        val followed = head >= 0 && lastClicked == head && (mask == routeMask || mask == routeMask and (1L shl head).inv())
+        if (followed) { if (mask != routeMask) route.removeAt(0) }
+        else { route.clear(); route += ClickRoute.plan(solution, lastClicked) }
+        routeMask = mask; routeFrom = lastClicked
+    }
+
     open fun release() {
+        route.clear(); routeMask = -1L; routeFrom = -1
         pending.clear(); clickedSlots.clear(); solution.clear()
         items.fill(ItemStack.EMPTY)
     }
 
     fun canClick(slot: Int, button: Int) = slot in 0 until area && (ready || (early && received[slot])) && canClickShown(slot, button)
 
-    /**
-     * A click as the player made it ([LEFT] or [RIGHT]); only one the solver asks for goes out. True if it was sent.
-     */
-    fun click(slot: Int, button: Int): Boolean {
+    // Only a click the solver asks for goes out.
+    open fun click(slot: Int, button: Int): Boolean {
         if (!canClick(slot, button)) return false
+        return sendClick(slot, button)
+    }
+
+    protected fun sendClick(slot: Int, button: Int): Boolean {
         val sim = mc.gui.screen() is TermSimGUI
         if (!sim && ClickLimit.blocks()) return false
         val sent = containerButton(button)
@@ -153,7 +162,6 @@ abstract class TerminalHandler(val type: TerminalTypes) {
         return true
     }
 
-    /** The click shown as done until the server answers it. */
     internal fun predict(slot: Int, button: Int) {
         lastClicked = slot
         if (type != TerminalTypes.MELODY) pending += Pending(slot, button, ticksOpened, seq++)
@@ -182,11 +190,10 @@ abstract class TerminalHandler(val type: TerminalTypes) {
                 carried = HashedStack.create(stack.copyWithCount(take), gen)
             }
         }
-        // Sent without mutating client slots/carried: custom GUIs stay clean while the server sees exact vanilla fields.
+        // Client slots stay untouched so custom GUIs stay clean while the server sees exact vanilla fields.
         conn.send(ServerboundContainerClickPacket(menu.containerId, menu.stateId, slot.toShort(), button.toByte(), input, changed, carried))
     }
 
-    /** What the solver draws on [slot]: a color key and text, or null for nothing. */
     abstract fun look(slot: Int): Look?
 
     class Look(val kind: Int, val text: String? = null)
@@ -196,9 +203,9 @@ abstract class TerminalHandler(val type: TerminalTypes) {
         const val RIGHT = 1
         const val MIDDLE = 2
         const val NONE = -1
-        /** Hypixel's answers stall for up to 17 ticks while its ticks keep coming. */
+        // Hypixel answers stall up to 17t while its ticks keep coming.
         private const val UNANSWERED_TICKS = 40
-        /** Clicks taken in one tick are answered in slot order, so a later click's answer can come first. */
+        // Clicks taken in one tick answered in slot order -> later click's answer can come first.
         private const val PASSED_TICKS = 1
         val BLACK_PANE = net.minecraft.world.item.Items.STAINED_GLASS_PANE.pick(net.minecraft.world.item.DyeColor.BLACK)
 

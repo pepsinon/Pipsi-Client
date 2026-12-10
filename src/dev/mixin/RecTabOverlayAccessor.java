@@ -8,10 +8,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Accessor;
 import org.spongepowered.asm.mixin.gen.Invoker;
 
-/**
- * The tab list as the game would draw it, for the Dungeon Recorder (HudCapture): the rows in their
- * drawn order (vanilla's comparator and 80-row cap), the header, the footer and whether it is open.
- */
+// Recorder HudCapture: tab rows in drawn order (vanilla comparator, 80-row cap), header, footer, open state
 @Mixin(PlayerTabOverlay.class)
 public interface RecTabOverlayAccessor {
 

@@ -62,7 +62,7 @@ object IceFillSolver {
         }
     }
 
-    /** Right click: true holds back an etherwarp onto packed ice of an unfinished floor, or one the floor's check would read as a bad step. */
+    // RMB: true = block etherwarp onto packed ice of unfinished floor, or one floor check reads as bad step
     @JvmStatic
     fun blocksEtherwarp(): Boolean {
         if (!PuzzleSolvers.enabled || !(PuzzleSolvers.iceFillBlockPacked || PuzzleSolvers.iceFillBlockBreak) || !DungeonUtils.inClear) return false
@@ -90,7 +90,7 @@ object IceFillSolver {
         return true
     }
 
-    // A warp from off the centre of the block you stand on reads as a skip or diagonal.
+    // warp from off-centre of standing block reads as skip/diagonal
     private fun breaksFloor(room: DungeonRoom, floor: Int, target: BlockPos): Boolean {
         val player = mc.player ?: return false
         val level = mc.level ?: return false

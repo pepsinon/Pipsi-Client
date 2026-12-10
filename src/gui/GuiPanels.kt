@@ -16,23 +16,21 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** Which panel each module sits in. */
 object Placement {
-    /** Kept out of the panels; opened on their own instead. */
+    // kept out of panels, opened on their own
     val HIDDEN = setOf("POV Previews")
 
     val PANELS = listOf("Dungeons", "Clear", "F7/M7 Boss", "Skyblock", "Render", "Inventory", "Performance", "AscentClient", "Devgineer Client", "Ashley Client")
 
-    /** Where a panel starts: six to a row. */
     fun home(name: String): Pair<Int, Int> {
         val i = PANELS.indexOf(name).coerceAtLeast(0)
         return 10 + (i % 6) * (Theme.WIDTH + 10) to 10 + (i / 6) * 220
     }
 
     private val lists = listOf(
-        "Dungeons" to listOf("Leap Menu", "Splits", "Sub Splits", "Displays", "Highlights", "Waypoints", "Better Party Finder", "Class Colors", "Class Warning", "Refill", "Mage Beam", "Boss Bar", "Dungeon Queue", "Spirit Bear", "Livid Solver", "Terracotta Timer", "ADR", "All Sub Splits", "Maxor Crystals", "Better Recorder", "Dungeon Recorder", "Boss Recorder"),
+        "Dungeons" to listOf("Leap Menu", "Splits", "Sub Splits", "Highlights", "Waypoints", "Better Party Finder", "Class Colors", "Class Warning", "Refill", "Mage Beam", "Boss Bar", "Dungeon Queue", "Blessing Display", "Spirit Bear", "Livid Solver", "Terracotta Timer", "ADR", "All Sub Splits", "Maxor Crystals", "Better Recorder", "Dungeon Recorder", "Boss Recorder"),
         "Clear" to listOf("BR Roles", "Dungeon Map", "Clear Info", "Secrets", "Secret Ping", "Puzzles", "Door Highlight", "Block Instaclear", "Mimic", "LCM Mini Warning", "Blood Camp", "Dungeonbreaker", "Explosive Shot", "Clear Gallery"),
-        "F7/M7 Boss" to listOf("Terminal GUIs", "Terminal Section", "Devices", "EE Highlight", "Recore", "Tick Timers", "Melody Message", "Positional Messages", "Invincibility Timer", "Mask Warning", "Wither Dragons", "Relics", "Spring Boots", "Agro Sphere", "i4 Aim", "ADS"),
+        "F7/M7 Boss" to listOf("Terminal GUIs", "Terminal Section", "Devices", "EE Highlight", "Recore", "Tick Timers", "Melody Message", "Positional Messages", "Invincibility Timer", "Mask Warning", "Storm Last Breath", "Wither Dragons", "Crit Highlights", "Relics", "Spring Boots", "Agro Sphere", "i4 Aim", "ADS"),
         "Skyblock" to listOf("Etherwarp", "Legit Zpew", "Command Keybinds", "Command Aliases", "Ragnarock", "Gyro Wand", "Player Display", "Pet Display", "Arrows", "Random Stuff", "Chat Commands", "Fast Launch", "Sound Collector"),
         "Render" to listOf("Visibility", "Sounds", "Camera", "Item Animations", "Player Size", "Block Overlay", "Colors", "Click GUI", "Render Tweaks"),
         "Inventory" to listOf("50 Ping Menus", "LD WD Pet Keybinds", "Slot Binds", "Search Bar", "Item Protection", "Item Tweaks", "Enchant Colors", "Scrollable Tooltip", "Croesus", "Salvage Overlay"),
@@ -41,10 +39,9 @@ object Placement {
 
     private val byName: Map<String, String> = lists.flatMap { (panel, names) -> names.map { it to panel } }.toMap()
 
-    /** Panels listed in their own order rather than widest name first. */
+    // panels in list order, else widest name first (rank 0)
     private val ORDERED = setOf("Dungeons", "Clear", "F7/M7 Boss", "Skyblock", "Render", "Inventory", "Performance")
 
-    /** Where [module] sits in its panel: its place in an ordered panel's list (unlisted last), else 0 (widest name first decides). */
     fun rank(module: Module): Int {
         if (of(module) !in ORDERED) return 0
         return order.indexOf(module.name).let { if (it < 0) Int.MAX_VALUE else it }
@@ -53,7 +50,7 @@ object Placement {
     private val order: List<String> by lazy { lists.flatMap { it.second } }
 
     fun of(module: Module): String {
-        // The addons' modules keep their own panel, named by the category each gives them.
+        // addon modules: own panel named by their category
         when (module.category.name) {
             "Ascent Client" -> return "AscentClient"
             "Devgineer Client", "Ashley Client" -> return module.category.name
@@ -90,42 +87,29 @@ class ModuleView(val module: Module) {
     private var headerAccent = 0
     private var headerColor = 0
 
-    /** Text offsets, measured once and cached. */
-    private val nameWidth by lazy { mc.font.width(module.name) }
-    private val minusWidth by lazy { mc.font.width("-") }
-    private val plusWidth by lazy { mc.font.width("+") }
-
     fun layout() {
-        nameX = (Theme.WIDTH - nameWidth) / 2
-        minusX = Theme.WIDTH - Theme.PAD - minusWidth
-        plusX = Theme.WIDTH - Theme.PAD - plusWidth
+        nameX = (Theme.WIDTH - mc.font.width(module.name)) / 2
+        minusX = Theme.WIDTH - Theme.PAD - mc.font.width("-")
+        plusX = Theme.WIDTH - Theme.PAD - mc.font.width("+")
     }
 
     private var matchQuery: String? = null
     private var nameMatch = true
     private var settingMatch: Set<SettingView> = emptySet()
-    private val matchCache = mutableMapOf<String, Pair<Boolean, Set<SettingView>>>()
 
     private fun match(query: String) {
-        val cached = matchQuery?.let { matchCache[it] }
-        if (cached != null && query == matchQuery) {
-            nameMatch = cached.first
-            settingMatch = cached.second
-            return
-        }
+        if (query == matchQuery) return
+        matchQuery = query
         nameMatch = query.isEmpty() || module.name.contains(query, true)
         settingMatch = if (nameMatch) emptySet()
             else views.filter { it.setting !is com.adm.clickgui.settings.impl.DropdownSetting && it.setting.name.contains(query, true) }.toSet()
-        matchCache[query] = nameMatch to settingMatch
-        matchQuery = query
     }
 
-    /** Updates the animations for this frame and returns the height to lay it out at. */
     fun measure(query: String, openMatches: Boolean): Int {
         match(query)
         shownP = shown.update(nameMatch || settingMatch.isNotEmpty())
         expandP = expand.update(views.isNotEmpty() && (expanded || (openMatches && settingMatch.isNotEmpty())))
-        // Collapsed and settled: the settings add no height, so their animations can wait until it opens.
+        // collapsed+settled: settings add no height, defer their animations until open
         if (expandP > 0f || settingsHeight < 0) {
             settingsHeight = 0
             for (i in views.indices) {
@@ -139,6 +123,10 @@ class ModuleView(val module: Module) {
 
     fun draw(ui: Ui, x: Int, y: Int, height: Int) {
         if (height <= 0) return
+        if (shownP >= 1f && expandP <= 0f) {
+            header(ui, x, y)
+            return
+        }
         ui.clipped(x, y, x + Theme.WIDTH, y + height) {
             header(ui, x, y)
             if (expandP <= 0f) return@clipped
@@ -163,7 +151,7 @@ class ModuleView(val module: Module) {
         val t = toggled.update(module.enabled)
         val h = hover.update(ui.hovered(x, y, x + Theme.WIDTH, y + Theme.MODULE))
         val accent = Theme.accent.rgba
-        // The colour only moves while an animation runs or the accent changes.
+        // colour changes only during animation or accent change
         if (t != headerT || h != headerH || accent != headerAccent) {
             headerT = t; headerH = h; headerAccent = accent
             var color = blend(Theme.background.rgba, accent, t)
@@ -190,7 +178,6 @@ class Panel(val name: String, val modules: List<ModuleView>, defaultX: Int, defa
     private var titleX = 0
     private val heights = IntArray(modules.size)
 
-    /** Text offsets, measured again only when the menu opens. */
     fun layout() {
         titleX = (Theme.WIDTH - mc.font.width(title)) / 2
         for (m in modules) m.layout()
@@ -272,7 +259,7 @@ class Panel(val name: String, val modules: List<ModuleView>, defaultX: Int, defa
 
         fun build(views: (Module) -> ModuleView): List<Panel> {
             val grouped = LinkedHashMap<String, MutableList<Module>>()
-            // Places saved before the panels were renamed or narrowed would pile them up.
+            // positions saved before panel rename/narrowing would pile them up
             if ("Six Wide" !in ClickGUIModule.panelSetting) { ClickGUIModule.panelSetting.clear(); ClickGUIModule.panelSetting["Six Wide"] = ClickGUIModule.PanelData(0, 0) }
             for (name in Placement.PANELS) grouped[name] = mutableListOf()
             for (m in ModuleManager.modules.values) if (m.name !in Placement.HIDDEN) grouped.getOrPut(Placement.of(m)) { mutableListOf() }.add(m)

@@ -17,12 +17,6 @@ object PlayerSize : Module(
     name = "Player Size",
     description = "Changes the size of the player."
 ) {
-    enum class ApplyTo(private val label: String) {
-        JUST_ME("Just Me"), OTHERS("Others"), EVERYONE("Everyone");
-        override fun toString() = label
-    }
-
-    private val applyTo by SelectorSetting("Apply To", ApplyTo.JUST_ME, desc = "Whose size this sets: just you, everyone but you, or everyone. Other players who picked a size of their own still use theirs.")
     private val sizeX by NumberSetting("Size X", 1f, -1.0..3.0, 0.1, desc = "X scale of your client side size.")
     private val sizeY by NumberSetting("Size Y", 1f, -1.0..3.0, 0.1, desc = "Y scale of your client side size.")
     private val sizeZ by NumberSetting("Size Z", 1f, -1.0..3.0, 0.1, desc = "Z scale of your client side size.")
@@ -37,36 +31,22 @@ object PlayerSize : Module(
     fun preRenderCallbackScaleHook(state: AvatarRenderState, matrix: PoseStack) {
         if (!enabled) return
         val id = state.getData(GAME_PROFILE_KEY)?.id ?: return
-        val isSelf = id == mc.player?.gameProfile?.id
-        if (isSelf && applyTo == ApplyTo.OTHERS) return
         val x: Float
         val y: Float
         val z: Float
-        if (!isSelf && applyTo == ApplyTo.JUST_ME) {
-            // Others keep their own picked sizes only when Just Me is chosen and their custom size is available.
+        if (id == mc.player?.gameProfile?.id) {
+            x = sizeX; y = sizeY; z = sizeZ
+        } else {
             if (!customSizes) return
             refreshCustomSizes()
             val sizes = customSizeById
             if (sizes.isEmpty()) return
             val custom = sizes[id] ?: return
             x = custom.sizeX; y = custom.sizeY; z = custom.sizeZ
-        } else {
-            if (!isSelf && customSizes) {
-                refreshCustomSizes()
-                val custom = customSizeById[id]
-                if (custom != null) {
-                    x = custom.sizeX; y = custom.sizeY; z = custom.sizeZ
-                } else {
-                    x = sizeX; y = sizeY; z = sizeZ
-                }
-            } else {
-                x = sizeX; y = sizeY; z = sizeZ
-            }
         }
         if (x == 1f && y == 1f && z == 1f) return
         if (y < 0) matrix.translate(0f, y * 2, 0f)
         matrix.scale(x, y, z)
-        // The nametag follows the head.
         state.nameTagAttachment?.let { state.nameTagAttachment = Vec3(it.x, (it.y + 0.15) * abs(y), it.z) }
     }
 
@@ -84,7 +64,7 @@ object PlayerSize : Module(
     private const val REFRESH_MS = 30 * 60_000L
     private var fetchedAt = 0L
 
-    // Fetched only once another player is drawn with Show Custom Sizes on, then every half hour.
+    // Fetched on first other-player draw w/ Show Custom Sizes on, then every 30 min.
     private fun refreshCustomSizes() {
         val now = System.currentTimeMillis()
         if (fetchedAt != 0L && now - fetchedAt < REFRESH_MS) return

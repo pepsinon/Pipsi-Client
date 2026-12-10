@@ -4,10 +4,7 @@ import net.minecraft.world.entity.LivingEntity;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Accessor;
 
-/**
- * The arm swing (26.3 moved it out of LivingEntity's public fields into a private SwingState), for
- * the Dungeon Recorder's me line (PlayerState). Its timers come from RecSwingStateAccessor.
- */
+// 26.3 moved arm swing into private SwingState; for recorder me line (PlayerState). timers: RecSwingStateAccessor
 @Mixin(LivingEntity.class)
 public interface RecLivingEntityAccessor {
 

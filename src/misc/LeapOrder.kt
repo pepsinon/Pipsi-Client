@@ -38,37 +38,26 @@ import java.util.Optional
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import net.minecraft.client.resources.DefaultPlayerSkin
+import net.minecraft.commands.SharedSuggestionProvider
 import net.minecraft.util.Util
 import net.minecraft.world.entity.player.PlayerSkin
 
-/**
- * ADM's custom leap order (`/pepsi leaporder a b c d`, Leap Menu sorting Custom), kept across restarts: ADM holds
- * it in memory only, so it is saved to config/engineerclient/leaporder.txt whenever it changes (however it was
- * set) and put back at startup.
- *
- * `/pepsi leaporder` (or `/lo`) with no names opens [LeapOrderScreen]: ADM's leap menu as it would look, the
- * order's players in their spots, to drag between them. `/lo a b c d` sets it as ADM's command does.
- *
- * Changing the order (any way) switches ADM's Leap Menu sorting to Custom. It goes back to what it was (ADM
- * Sorting if it was already Custom) only once the party is clearly a different one ([dropReason]): a player or
- * two swapping out doesn't. Only ADR's party tracker counts, and only when it has no doubt, so a party that
- * isn't known never switches it. Kept across restarts in config/engineerclient/leaporder-sorting.txt: the
- * sorting to go back to, the party it was set for, since when you've been out of a party ("-" when in one).
- */
+// ADM custom leap order (`/adm leaporder a b c d`, sorting Custom) is memory-only -> saved to leaporder.txt on any change, restored
+// at startup. No names (or /lo) opens LeapOrderScreen. Any change sets sorting Custom; reverts (to prior, or ADM Sorting if
+// already Custom) only when party clearly different (dropReason), per ADR's tracker with no doubt. leaporder-sorting.txt:
+// sorting to restore, party it was set for, out-of-party-since ("-" in one).
 object LeapOrder {
     private val file by lazy { FabricLoader.getInstance().configDir.resolve("engineerclient").resolve("leaporder.txt") }
     private var saved: List<String> = emptyList()
     private val autoFile by lazy { file.resolveSibling("leaporder-sorting.txt") }
-    /** The sorting to put back when the party changes, while this switched it to Custom. */
     private var revertTo: LeapMenu.Sorting? = null
-    /** Who (besides you) was in the party when the order was set; null until the party is known. */
+    // Others in party when set; null until known.
     private var orderParty: Set<String>? = null
-    /** Since when you've surely been out of a party, or null while in one (or it isn't known). */
     private var aloneSince: Long? = null
 
-    /** Out of a party this long: the order is for a party that's gone. */
+    // out of party this long -> order's party gone
     private const val ALONE_MS = 10 * 60_000L
-    /** More of the order's party than this gone: it's another party. */
+    // more than this gone -> different party
     private const val MAX_SWAPPED = 3
 
     fun install() {
@@ -88,35 +77,40 @@ object LeapOrder {
             }
         }.onFailure { EngineerClient.logger.warn("[ec] leap order: couldn't read $autoFile", it) }
 
-        // Saved on any change, also from ADM's own command.
+        // Saved on any change, incl. via ADM's own command.
         ClientTickEvents.END_CLIENT_TICK.register {
             val now = DungeonUtils.customLeapOrder
             if (now != saved) EngineerClient.safely("leap order save") { save(now); spots.fill(""); if (now.isNotEmpty()) useCustom() }
             EngineerClient.safely("leap order party") { checkParty() }
-            // The sorting is no switch, so this looks each tick whether the screen listeners below can act.
+            // Sorting has no toggle event -> polled each tick to gate screen listeners.
             val want = custom && DungeonUtils.inDungeons
             if (want != (this in EventBus.activeSubscribers)) if (want) EventBus.subscribe(this) else EventBus.unsubscribe(this)
             EngineerClient.safely("leap order spots") { keepSpots() }
         }
-        // Again just before ADM's leap menu draws or takes a click or key (it redoes its list on every tab list update).
+        // Again right before ADM leap menu draws/clicks/keys (it rebuilds list on every tab update).
         on<ScreenEvent.Render>(EventPriority.HIGHEST + 50) { EngineerClient.safely("leap order spots") { keepSpots() } }
         on<ScreenEvent.MouseClick>(EventPriority.HIGHEST + 50) { EngineerClient.safely("leap order spots") { keepSpots() } }
         on<ScreenEvent.KeyPress>(EventPriority.HIGHEST + 50) { EngineerClient.safely("leap order spots") { keepSpots() } }
 
-        // /pepsi leaporder with no names opens the screen; every /pepsi alias shares the one node.
+        // /adm leaporder w/o names opens screen; all /adm aliases share one node.
         val afterCore = Identifier.fromNamespaceAndPath("engineerclient", "after_odin")
         ClientCommandRegistrationCallback.EVENT.addPhaseOrdering(Event.DEFAULT_PHASE, afterCore)
         ClientCommandRegistrationCallback.EVENT.register(afterCore) { dispatcher, _ ->
-            EngineerClient.safely("leap order /pepsi") {
+            EngineerClient.safely("leap order /adm") {
                 val nodes = listOfNotNull(dispatcher.root.getChild("adm")?.getChild("leaporder"))
                 for (node in nodes) COMMAND.set(node, com.mojang.brigadier.Command<FabricClientCommandSource> { open(); 1 })
-                if (nodes.isEmpty()) EngineerClient.logger.info("[ec] leap order: no /pepsi leaporder here, /lo only")
+                if (nodes.isEmpty()) EngineerClient.logger.info("[ec] leap order: no /adm leaporder here, /lo only")
+            }
+            fun member(i: Int) = argument("member$i", StringArgumentType.word()).suggests { ctx, b ->
+                val used = (1 until i).map { StringArgumentType.getString(ctx, "member$it") }
+                val names = members().ifEmpty { tabNames() }
+                SharedSuggestionProvider.suggest(names.filter { n -> used.none { it.equals(n, ignoreCase = true) } }, b)
             }
             dispatcher.register(literal("lo").executes { open(); 1 }
-                .then(argument("member1", StringArgumentType.word())
-                    .then(argument("member2", StringArgumentType.word())
-                        .then(argument("member3", StringArgumentType.word())
-                            .then(argument("member4", StringArgumentType.word()).executes { ctx ->
+                .then(member(1)
+                    .then(member(2)
+                        .then(member(3)
+                            .then(member(4).executes { ctx ->
                                 val names = (1..4).map { StringArgumentType.getString(ctx, "member$it") }
                                 set(names.map { it.lowercase(Locale.ROOT) })
                                 EngineerClient.msg("§aLeap order set: §f${names.joinToString(" §7> §f")}")
@@ -125,10 +119,7 @@ object LeapOrder {
         }
     }
 
-    /**
-     * [name]'s skin: from the tab list when they're in your lobby, else looked up by name (Mojang's profile, then
-     * the skin, in the background, kept for the session). Steve's while that loads or when the name has none.
-     */
+    // Tab list skin if in lobby, else Mojang profile -> skin lookup (background, session cache). Steve while loading / none.
     fun skin(name: String): PlayerSkin {
         mc.connection?.getPlayerInfoIgnoreCase(name)?.let { return it.skin }
         if (name.equals(mc.player?.name?.string, ignoreCase = true)) mc.player?.let { return it.skin }
@@ -148,35 +139,46 @@ object LeapOrder {
         return DefaultPlayerSkin.getDefaultSkin()
     }
     private val skins = ConcurrentHashMap<String, PlayerSkin>()
-    /** When a name's lookup may start again: never while one runs, a minute after one fails. */
+    // Next lookup allowed: not while running; 1 min after failure.
     private val looking = ConcurrentHashMap<String, Long>()
 
-    /** Brigadier's node command (no setter: ADM's node is given the bare run in place). */
+    // No setter: ADM's node gets the bare run in place.
     private val COMMAND by lazy { com.mojang.brigadier.tree.CommandNode::class.java.getDeclaredField("command").apply { isAccessible = true } }
+
+    // Dungeon teammates (tab list) in a run, else party; includes self.
+    fun members(): List<String> {
+        val team = DungeonUtils.dungeonTeammates.map { it.name }
+        if (DungeonUtils.inDungeons && team.isNotEmpty()) return team
+        val tracked = synchronized(PartyTracker.state) {
+            PartyTracker.state.members.values.map { it.name }.takeIf { PartyTracker.state.known }
+        }
+        return (tracked ?: PartyUtils.members).distinct()
+    }
+
+    // Skyblock tab has fake entries ("!A-a" etc.) -> valid IGNs only.
+    private fun tabNames(): List<String> = mc.connection?.onlinePlayers.orEmpty().map { it.profile.name }.filter { IGN.matches(it) }.distinct()
+    private val IGN = Regex("[A-Za-z0-9_]{3,16}")
 
     private fun open() = mc.schedule { mc.gui.setScreen(LeapOrderScreen()) }
 
-    /** ADM's order, ADM-style (lower case, ranks 0-3: top left, top right, bottom left, bottom right). */
+    // Lower case; ranks 0-3 = TL, TR, BL, BR.
     fun set(names: List<String>) {
         DungeonUtils.customLeapOrder = names.filter { it.isNotBlank() }.map { it.lowercase(Locale.ROOT) }
     }
 
     private val sorting get() = LeapMenu.settings["Sorting"] as? SelectorSetting<LeapMenu.Sorting>
 
-    /** Whether ADM's Leap Menu sorts by the order (sorting Custom). */
     val custom get() = sorting?.value == LeapMenu.Sorting.CUSTOM
 
-    /** The Leap Order screen's checkbox: on is as setting the order, off puts back the sorting from before. */
     fun setCustom(on: Boolean) {
         val s = sorting ?: return
         if (on == custom) return
         if (on) { useCustom(); return }
-        // checkParty sees it's no longer Custom and forgets the rest.
+        // checkParty sees non-Custom, forgets rest.
         s.value = revertTo ?: LeapMenu.Sorting.DEFAULT
         ModuleManager.saveConfigurations()
     }
 
-    /** The order was just set: sort the leap menu by it, for this party. */
     private fun useCustom() {
         val s = sorting ?: return
         if (s.value != LeapMenu.Sorting.CUSTOM) {
@@ -187,37 +189,44 @@ object LeapOrder {
         } else if (revertTo == null) revertTo = LeapMenu.Sorting.DEFAULT
         orderParty = party()
         aloneSince = null
+        seenVersion = -1
         saveAuto()
     }
 
-    /** The party is clearly another one since the order was set: back to the sorting from before. */
     private fun checkParty() {
         val back = revertTo ?: return
         val s = sorting ?: return
-        // Set back to something else by hand: nothing to put back.
-        if (s.value != LeapMenu.Sorting.CUSTOM) { revertTo = null; orderParty = null; aloneSince = null; saveAuto(); return }
+        // Changed manually: nothing to restore.
+        if (s.value != LeapMenu.Sorting.CUSTOM) { revertTo = null; orderParty = null; aloneSince = null; seenVersion = -1; saveAuto(); return }
         val why = dropReason(System.currentTimeMillis()) ?: return
         s.value = back
         revertTo = null
         orderParty = null
         aloneSince = null
+        seenVersion = -1
         ModuleManager.saveConfigurations()
         saveAuto()
         EngineerClient.msg("§7Leap Menu sorting back to §f${label(back)}§7: $why")
     }
 
-    /**
-     * Why the order no longer fits, or null while it might. Any one of:
-     *  - out of a party for [ALONE_MS] straight;
-     *  - more than [MAX_SWAPPED] of the party it was set for gone;
-     *  - none of the order's players left in the party.
-     * Kept quiet while the party isn't surely known.
-     */
+    // Any of: out of party ALONE_MS straight; > MAX_SWAPPED gone; none of order's players left. Quiet while party unknown.
+    // Same party version + order -> only the alone timer can change the answer.
+    private var seenVersion = -1
+    private var seenOrder: List<String>? = null
+    private var seenAlone = false
+
     private fun dropReason(now: Long): String? {
+        val orderNow = DungeonUtils.customLeapOrder
+        if (PartyTracker.state.version == seenVersion && orderNow === seenOrder) {
+            val since = aloneSince?.takeIf { seenAlone } ?: return null
+            return if (now - since > ALONE_MS) "out of a party for ${ALONE_MS / 60_000} minutes" else null
+        }
         val me = mc.user.name.lowercase(Locale.ROOT)
-        val order = DungeonUtils.customLeapOrder.map { it.lowercase(Locale.ROOT) }.filter { it != me }.toSet()
+        val order = orderNow.map { it.lowercase(Locale.ROOT) }.filter { it != me }.toSet()
 
         val party = party()
+        seenOrder = orderNow
+        seenAlone = party != null && party.isEmpty()
         if (party != null && party.isEmpty()) {
             val since = aloneSince ?: now.also { aloneSince = it; saveAuto() }
             if (now - since > ALONE_MS) return "out of a party for ${ALONE_MS / 60_000} minutes"
@@ -231,30 +240,30 @@ object LeapOrder {
         return null
     }
 
-    /**
-     * Who's in your party besides you (lower case; empty: not in one), or null while that isn't surely known.
-     * Only ADR's tracker with no doubt: ADM's list can be partial (after a Party Finder join it only has whoever
-     * joined since), and a partial list would read as people having left.
-     */
+    // Party minus self (lower case; empty = none), null if unsure. ADR tracker only: ADM's list is partial after Party Finder join -> fake leaves.
     private fun party(): Set<String>? {
         val me = mc.user.name.lowercase(Locale.ROOT)
         val names = synchronized(PartyTracker.state) {
+            seenVersion = PartyTracker.state.version
             PartyTracker.state.members.keys.toList().takeIf { PartyTracker.state.known && PartyTracker.state.doubt == null }
         } ?: return null
         return names.map { it.lowercase(Locale.ROOT) }.filter { it != me }.toSet()
     }
 
-    /** Who had each leap menu spot last (lower case, "" for none), so that someone leaving doesn't move anyone else. */
+    // Last occupant per spot ("" none) so a leaver doesn't shift others.
     private val spots = Array(4) { "" }
     private val EMPTY = DungeonPlayer("Empty", DungeonClass.EMPTY, 0, null)
 
-    /**
-     * ADM's Custom sorting packs the teammates in the order's ranks, so with someone gone everyone after them moves up a
-     * spot. Instead each keeps the spot they had: a leaver's spot stays empty until someone new comes, who takes it (the
-     * first free one, when the order doesn't rank them), and a changed order starts the spots over from its ranks.
-     */
+    // ADM Custom packs by rank (leaver shifts everyone up); here spots persist, newcomer takes first free; changed order resets from ranks.
+    // Output is a fixed point: same list ref + order ref -> nothing to do (clazz only changes with a new list).
+    private var keptList: List<DungeonPlayer>? = null
+    private var keptOrder: List<String>? = null
+
     private fun keepSpots() {
         if (!custom || !DungeonUtils.inDungeons) return
+        if (DungeonListener.leapTeammates === keptList && DungeonUtils.customLeapOrder === keptOrder) return
+        keptOrder = DungeonUtils.customLeapOrder
+        keptList = DungeonListener.leapTeammates
         val team = DungeonListener.leapTeammates.filter { it.clazz != DungeonClass.EMPTY }
         if (team.isEmpty()) return
         val byName = team.associateBy { it.name.lowercase(Locale.ROOT) }
@@ -270,9 +279,9 @@ object LeapOrder {
         for (i in 0 until 4) spots[i] = out[i]?.name?.lowercase(Locale.ROOT) ?: spots[i].takeIf { it.isNotEmpty() && it !in byName }.orEmpty()
         val list = out.map { it ?: EMPTY }
         if (list != DungeonListener.leapTeammates) DungeonListener.leapTeammates = list
+        keptList = DungeonListener.leapTeammates
     }
 
-    /** Its name as the setting shows it ("Default Sorting"). */
     private fun label(s: LeapMenu.Sorting) = s.toString()
 
     private fun saveAuto() = runCatching {
@@ -291,13 +300,8 @@ object LeapOrder {
     }
 }
 
-/**
- * ADM's leap menu, simulated: the 4 boxes where its Leap Menu puts them (24px off the centre, its Render Scale),
- * the custom order's players in rank order, empty spots filled with your party. Drag a player onto another spot
- * to swap them; the order is set (and saved) on the drop.
- */
+// Simulated ADM leap menu: 4 boxes at its positions (24px off centre, Render Scale); drag to swap, order set+saved on drop.
 class LeapOrderScreen : Screen(Component.literal("Leap Order")) {
-    /** The names in each spot, as shown ("" for none). */
     private val names = Array(4) { "" }
     private var dragging = -1
     private var sawHeld = false
@@ -305,11 +309,9 @@ class LeapOrderScreen : Screen(Component.literal("Leap Order")) {
     private var grabY = 0.0
     private var mouseX = 0.0
     private var mouseY = 0.0
-    /** A box sliding into its spot after a drop: where it started (x, y), and when. */
     private val slideFrom = arrayOfNulls<IntArray>(4)
     private val slideAt = LongArray(4)
 
-    /** The party as last shown ([PartyTracker]'s version), to redo the spots when it changes. */
     private var partyVersion = -1
 
     init {
@@ -317,15 +319,11 @@ class LeapOrderScreen : Screen(Component.literal("Leap Order")) {
         EngineerClient.safely("leap order party") { PartyTracker.askIfUnknown() }
     }
 
-    /**
-     * Who goes where: your party (or dungeon teammates) in the order's ranks, those not in the order after them.
-     * With the party known, names in the order that aren't in it are left out (a past party's order would hide
-     * the people you're with now); with it unknown, the order is shown as it is.
-     */
+    // Party (or teammates) in rank order, unranked after. Known party: absent names dropped so past party's order can't hide current.
     private fun fill() {
         partyVersion = PartyTracker.state.version
         val me = mc.player?.name?.string
-        val party = party().filter { !it.equals(me, ignoreCase = true) }
+        val party = LeapOrder.members().filter { !it.equals(me, ignoreCase = true) }
         val order = DungeonUtils.customLeapOrder.take(4)
         val shown = if (party.isEmpty()) order
             else order.mapNotNull { n -> party.firstOrNull { it.equals(n, ignoreCase = true) } } +
@@ -333,21 +331,10 @@ class LeapOrderScreen : Screen(Component.literal("Leap Order")) {
         for (i in 0 until 4) names[i] = shown.getOrElse(i) { "" }
     }
 
-    /** The people you're with: the dungeon's teammates in one, else the party (ADR's tracker, else ADM's). */
-    private fun party(): List<String> {
-        val team = DungeonUtils.dungeonTeammates.map { it.name }
-        if (DungeonUtils.inDungeons && team.isNotEmpty()) return team
-        val tracked = synchronized(PartyTracker.state) {
-            PartyTracker.state.members.values.map { it.name }.takeIf { PartyTracker.state.known }
-        }
-        return (tracked ?: PartyUtils.members).distinct()
-    }
-
     override fun isPauseScreen() = false
 
     private val scale get() = com.engineerclient.misc.LeapScale.get()
 
-    /** Spot [i]'s box on screen: x0, y0, x1, y1. */
     private fun box(i: Int): IntArray {
         val s = scale
         val w = (LeapMenu.BOX_WIDTH * s).toInt()
@@ -357,7 +344,6 @@ class LeapOrderScreen : Screen(Component.literal("Leap Order")) {
         return intArrayOf(x0, y0, x0 + w, y0 + h)
     }
 
-    /** Where spot [i]'s box is drawn: its place, or on its way there for [SLIDE_MS] after a drop (easing out). */
     private fun drawnAt(i: Int): IntArray {
         val b = box(i)
         val from = slideFrom[i] ?: return b
@@ -371,13 +357,12 @@ class LeapOrderScreen : Screen(Component.literal("Leap Order")) {
 
     private fun slide(i: Int, x: Int, y: Int) { slideFrom[i] = intArrayOf(x, y); slideAt[i] = System.currentTimeMillis() }
 
-    /** Where the dragged box is drawn for the mouse at [x], [y]: held where it was grabbed, kept on screen. */
     private fun heldAt(x: Double, y: Double): IntArray {
         val b = box(dragging)
         return intArrayOf((x - grabX).toInt().coerceIn(0, width - (b[2] - b[0])), (y - grabY).toInt().coerceIn(0, height - (b[3] - b[1])))
     }
 
-    /** The spot for a point anywhere on screen: its quarter (the leap menu's boxes sit one per quarter). */
+    // Leap menu: one box per screen quarter.
     private fun spotAt(x: Double, y: Double): Int = (if (x < width / 2.0) 0 else 1) + (if (y < height / 2.0) 0 else 2)
 
     private fun onBox(i: Int, x: Double, y: Double): Boolean { val b = box(i); return x >= b[0] && x < b[2] && y >= b[1] && y < b[3] }
@@ -387,17 +372,15 @@ class LeapOrderScreen : Screen(Component.literal("Leap Order")) {
     override fun extractRenderState(gfx: GuiGraphicsExtractor, mx: Int, my: Int, delta: Float) {
         super.extractRenderState(gfx, mx, my, delta)
         mouseX = mx.toDouble(); mouseY = my.toDouble()
-        // The party changed (or a /p list answered) while open: redo the spots, unless one is being dragged.
+        // Party changed (or /p list answered) while open: redo spots unless dragging.
         if (dragging < 0 && PartyTracker.state.version != partyVersion) fill()
-        // A release the screen never heard about (focus lost, another button): dropped where the mouse is.
-        // Only once SDL has been seen holding it: if its state can't be read, the release event alone drops.
+        // Missed release (focus lost, other button): drop at mouse. Only after SDL seen holding; unreadable state -> release event only.
         if (dragging >= 0) when (leftHeld()) {
             true -> sawHeld = true
             false -> if (sawHeld) drop(mouseX, mouseY)
             null -> {}
         }
 
-        // Whether the leap menu uses this order: ADM's sorting is Custom.
         val cb = checkbox()
         val on = LeapOrder.custom
         val hot = dragging < 0 && mouseX >= cb[0] && mouseX < cb[2] && mouseY >= cb[1] && mouseY < cb[3]
@@ -406,7 +389,6 @@ class LeapOrderScreen : Screen(Component.literal("Leap Order")) {
         if (on) gfx.fill(cb[0] + 3, cb[1] + 3, cb[0] + CHECK - 3, cb[1] + CHECK - 3, CHECKED.rgba)
         gfx.text(LABEL, cb[0] + CHECK + 4, cb[1] + 1, WHITE, shadow = true)
 
-        // The quarter a drop would go to.
         if (dragging >= 0) {
             val q = spotAt(mouseX, mouseY)
             val qx = if (q % 2 == 0) 0 else width / 2
@@ -416,7 +398,6 @@ class LeapOrderScreen : Screen(Component.literal("Leap Order")) {
         for (i in 0 until 4) {
             val b = box(i)
             if (i == dragging) {
-                // The spot it was lifted from.
                 gfx.roundedRectOutlined(b[0], b[1], b[2], b[3], EMPTY.rgba, OUTLINE.rgba, 1.5f, 9f * scale)
                 continue
             }
@@ -430,7 +411,6 @@ class LeapOrderScreen : Screen(Component.literal("Leap Order")) {
         }
     }
 
-    /** A leap menu box at [x], [y] for [name], drawn at ADM's size and scaled as its Render Scale does. */
     private fun drawBox(gfx: GuiGraphicsExtractor, x: Int, y: Int, name: String, fill: Color) {
         val w = LeapMenu.BOX_WIDTH
         val h = LeapMenu.BOX_HEIGHT
@@ -451,7 +431,6 @@ class LeapOrderScreen : Screen(Component.literal("Leap Order")) {
         gfx.pose().popMatrix()
     }
 
-    /** The Custom checkbox, centred above the top boxes (its label included): x0, y0, x1, y1. */
     private fun checkbox(): IntArray {
         val w = CHECK + 4 + mc.font.width(LABEL)
         val x0 = (width - w) / 2
@@ -471,7 +450,7 @@ class LeapOrderScreen : Screen(Component.literal("Leap Order")) {
             dragging = i
             sawHeld = false
             val b = box(i)
-            // Held where it was grabbed; grabbed elsewhere in its quarter, held by its middle.
+            // Held at grab point; if grabbed outside box (in its quarter), by its middle.
             if (onBox(i, event.x(), event.y())) { grabX = event.x() - b[0]; grabY = event.y() - b[1] }
             else { grabX = (b[2] - b[0]) / 2.0; grabY = (b[3] - b[1]) / 2.0 }
             return true
@@ -485,38 +464,34 @@ class LeapOrderScreen : Screen(Component.literal("Leap Order")) {
         return true
     }
 
-    /** Lets go of the dragged player at [x], [y]: swapped with the spot there, if any. */
     private fun drop(x: Double, y: Double) {
         val to = spotAt(x, y)
-        // Both boxes slide the rest of the way: the dropped one from the mouse, the one it swapped with from its old spot.
+        // Both slide: dropped from mouse, swapped one from old spot.
         val held = heldAt(x, y)
         val other = drawnAt(to)
         slide(to, held[0], held[1])
         if (to != dragging) slide(dragging, other[0], other[1])
         if (to != dragging) {
             val t = names[to]; names[to] = names[dragging]; names[dragging] = t
-            // ADM's order has no gaps (its menu fills the spots in rank order), so a player dropped on an
-            // empty spot moves up to the first free one here too: the screen shows the order as it applies.
+            // ADM order has no gaps (fills by rank) -> drop on empty spot moves to first free, matching applied order.
             val order = names.filter { it.isNotEmpty() }
             for (i in 0 until 4) names[i] = order.getOrElse(i) { "" }
             LeapOrder.set(order)
-            // Moving anyone flicks Custom on, even back to the order it was.
+            // Any move enables Custom, even if order unchanged.
             LeapOrder.setCustom(true)
             mc.player?.playSound(net.minecraft.sounds.SoundEvents.UI_BUTTON_CLICK.value(), 0.4f, 1.2f)
         }
         dragging = -1
     }
 
-    /** A left click: 26.3 numbers the buttons as SDL does (left 1, middle 2, right 3), not GLFW's (left 0). */
+    // 26.3 uses SDL button numbers (left 1, mid 2, right 3), not GLFW (left 0).
     private fun isLeft(event: MouseButtonEvent): Boolean = event.button() == com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT
 
-    /** The left button is still held (SDL), or null when that can't be told. */
     private fun leftHeld(): Boolean? = runCatching {
         (org.lwjgl.sdl.SDLMouse.SDL_GetMouseState(null as java.nio.FloatBuffer?, null as java.nio.FloatBuffer?) and 1) != 0
     }.getOrNull()
 
     private companion object {
-        /** How long a dropped box takes to slide into its spot. */
         const val SLIDE_MS = 90L
         val WHITE = Color(255, 255, 255, 1f)
         val BOX = Color(30, 30, 30, 0.85f)

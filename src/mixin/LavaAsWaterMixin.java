@@ -9,7 +9,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.ModifyVariable;
 
-/** Visibility's Lava As Water: lava gets water's model (textures, tint and layer). Vanilla's and Sodium's fluid renderers both ask here. */
+// Visibility Lava As Water: lava uses water model (tex, tint, layer); vanilla + Sodium fluid renderers both query here
 @Mixin(FluidStateModelSet.class)
 public class LavaAsWaterMixin {
     @ModifyVariable(method = "get", at = @At("HEAD"), argsOnly = true)

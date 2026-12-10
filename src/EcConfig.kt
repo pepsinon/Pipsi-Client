@@ -5,18 +5,15 @@ import net.minecraft.client.Minecraft
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
-/** EC's own settings outside ADM's module config: the player's P3 starting role and the class stash. */
+// EC settings outside ADM module config: own P3 start role, class stash.
 object EcConfig {
 
     data class Data(
-        /** Last class detected from tab (DungeonClass name), so the player's class is known outside a dungeon. */
+        // DungeonClass name from tab; lets class be known outside dungeon.
         var lastKnownClass: String? = null,
-        /**
-         * This player's phase-3 starting role (section-1 role id). Each client knows only its own; the team's
-         * full binding is assembled on every client from the roles each announces to party chat.
-         */
+        // Section-1 role id. Own only; team binding assembled on every client from party-chat announcements.
         var myStartingRole: String? = null,
-        /** Legacy whole-team role map, kept only so an old file's own-role entry can be migrated. */
+        // Legacy whole-team map; only to migrate own entry.
         var roleBindings: MutableMap<String, String>? = null,
         var hudGrid: Boolean = true,
     )
@@ -27,7 +24,6 @@ object EcConfig {
     var data: Data = Data()
         private set
 
-    /** Returns true when this is a fresh install (no config file existed yet). */
     fun load(): Boolean {
         try {
             if (Files.exists(file)) {
@@ -43,10 +39,7 @@ object EcConfig {
         return true
     }
 
-    /**
-     * Old shape stored the whole team; keep only the entry that was ours. Fabric can start the mod before
-     * Minecraft knows the account, so with no name yet the old map is kept and this runs again on join.
-     */
+    // Fabric may init before account known; no name -> old map kept, reruns on join.
     fun migrateRoleBindings() {
         val old = data.roleBindings ?: return
         val me = Minecraft.getInstance().user?.name ?: return

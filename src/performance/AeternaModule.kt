@@ -11,12 +11,6 @@ import com.adm.features.Module
 import com.adm.features.ModuleManager
 import io.github.aeterna.Aeterna
 
-/**
- * Native Pepsi controls for the integrated Aeterna engine.
- *
- * All lossless caches, GPU batching, GUI caches, and OS/network latency fixes stay automatically ON
- * whenever this module is enabled; only settings a player might want to turn off or tune are exposed.
- */
 object AeternaModule : Module(
     name = "Render Engine",
     category = Category.custom("Performance", 10, 230),
@@ -88,7 +82,7 @@ object AeternaModule : Module(
         if (wasEnabled != wantEnabled) {
             Aeterna.setEnabled(wantEnabled)
         }
-        // Lossless internals always stay on when Aeterna is enabled
+        // lossless caches/GPU batching/GUI caches/latency fixes always on while enabled; only tunables exposed
         Aeterna.nameTagLayouts = true
         Aeterna.vertexReplay = true
         Aeterna.nameTagReplay = true
@@ -104,7 +98,6 @@ object AeternaModule : Module(
         Aeterna.highPriorityNetworkThread = true
         Aeterna.fastPacketCompression = true
 
-        // Player-configurable options
         Aeterna.refreshRateCap = refreshRateCap
         Aeterna.retainedHud = retainedHud
         Aeterna.dynamicCrosshair = dynamicCrosshair

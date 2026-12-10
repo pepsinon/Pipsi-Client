@@ -27,27 +27,14 @@ import net.minecraft.world.phys.Vec3
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 
-/**
- * Teammates' P3 terminals and Simon Says as they do them, over Pose POV's party link ([PoseShare.shareExtra]): which
- * terminal each has open, how many clicks it has left, and how far Simon Says has got, with a countdown to when each should
- * be done. A label over each terminal (seen through walls) and two HUDs: a name, a bar and the countdown.
- *
- * The countdown goes through the task a step at a time (a terminal's first click, then each click after; Simon Says' shows
- * and presses), each step as long as that player usually takes over it ([PartySkill]). It runs down in real time through
- * the step in progress and waits at that step's end until the step is done: a click that comes early skips it down, one
- * that comes late holds it. It never goes up, unless the task goes back (a Simon Says fail).
- *
- * Every game in P3 sends its own (this on or not, as Pose POV's sharing does), small frames on each change and once a
- * second while it lasts:
- *  - kind 7, a terminal: [7][terminal 0-16, 255 closed][ADM's type][clicks left][clicks in all][tenths of a second open]
- *    (Melody: 0 and 0, it isn't clicks);
- *  - kind 8, Simon Says: [8][rounds done 0-4][presses into the next][tenths of a second since the first start, u16].
- * What arrives is kept only as far as it could be real: a terminal of the 17, a type ADM has, no more clicks than a
- * terminal takes, a round and press count Simon Says can have; it is never shown as text a sender wrote.
- */
+// Teammates' P3 terminals + Simon Says over Pose POV party link (PoseShare.shareExtra): label per terminal + 2 HUDs.
+// Countdown: per step (first click, each click; SS shows+presses), step length from PartySkill; runs real-time, waits at
+// step end until done, never rises unless task regresses (SS fail). Every P3 client sends (regardless of this toggle) on change + 1/s:
+// kind 7: [7][terminal 0-16, 255 closed][ADM type][clicks left][clicks total][tenths open] (Melody: 0,0);
+// kind 8: [8][rounds done 0-4][presses into next][tenths since first start, u16]. Impossible values dropped; never shown as text.
 object TermProgress {
     private const val STALE_NS = 2_500_000_000L
-    /** A melody percent heard in the party chat is shown this long after the last message. */
+    // Melody % from party chat shown this long after last msg.
     private const val CHAT_MELODY_NS = 10_000_000_000L
     private const val RESEND_MS = 1000L
     private const val REACH = 6.0
@@ -56,23 +43,21 @@ object TermProgress {
     private const val SS_ROUNDS = 4
     private const val SS_PRESSES = 10  // 1 + 2 + 3 + 4
     private const val TICK_MS = 50.0
-    /** Everyone's gap between Simon Says presses when the table has none. */
+    // Default SS press gap when table has none.
     private const val PRESS_MS = 300.0
 
-    /** The 17 terminals, in Station's order (section by section): where each is. */
+    // 17 terminal positions, Station order (by section).
     private val TERMINALS by lazy { P3Terminals.all.map { it.at } }
 
-    /** A teammate's open terminal, as last heard; [openedAt] is when they opened it and [stepAt] when it last moved on, on our clock. */
+    // openedAt/stepAt on our clock.
     private class Term(val terminal: Int, val type: TerminalTypes, val left: Int, val total: Int, val openedAt: Long, val stepAt: Long, val at: Long) {
         val done get() = total - left
     }
-    /** A teammate on Simon Says: rounds done, presses into the next, since when, and when it last moved on (our clock). */
     private class Ss(val rounds: Int, val pressed: Int, val startedAt: Long, val stepAt: Long, val at: Long) {
         val done get() = rounds * (rounds + 1) / 2 + pressed
     }
 
     private val terms = ConcurrentHashMap<String, Term>()
-    /** Each teammate's last terminal, and when it closed (System.nanoTime), for [lastTerminalOf]. */
     private val closed = ConcurrentHashMap<String, Pair<Int, Long>>()
     private val sses = ConcurrentHashMap<String, Ss>()
 
@@ -85,8 +70,6 @@ object TermProgress {
         }
     }
 
-    // ------------------------------------------------------------------ what's sent
-
     private var sentTerm: Any? = null
     private var termMax = 0
     private var termFrame: ByteArray? = null
@@ -98,8 +81,7 @@ object TermProgress {
     private var ssFrame: ByteArray? = null
     private var ssAt = 0L
 
-    // For the log line at P3's end: whether this works with a party (frames out, the most teammates one reached directly,
-    // the most linked, and what came in from whom).
+    // P3-end log: frames out, max teammates reached direct/linked, received per sender.
     private var inP3 = false
     private var framesOut = 0
     private var mostDirect = 0
@@ -122,7 +104,10 @@ object TermProgress {
         val me = mc.player
         if (me == null || !DungeonUtils.inBoss || DungeonUtils.getF7Phase() != M7Phases.P3) {
             if (inP3) { inP3 = false; EngineerClient.safely("term progress report") { report() } }
-            terms.clear(); sses.clear(); countdowns.clear(); closed.clear()
+            if (terms.isNotEmpty()) terms.clear()
+            if (sses.isNotEmpty()) sses.clear()
+            if (countdowns.isNotEmpty()) countdowns.clear()
+            if (closed.isNotEmpty()) closed.clear()
             sentTerm = null; termFrame = null; ssStart = 0L; ssRounds = 0; ssShown = 0; ssFrame = null
             return
         }
@@ -134,7 +119,7 @@ object TermProgress {
         if (TermInfo.deviceDone(1)) sses.clear()
         countdowns.keys.removeIf { k -> if (k.startsWith("t:")) !terms.containsKey(k.substring(2)) else !sses.containsKey(k.substring(2)) }
 
-        // Your terminal: the one you're by while ADM has one open.
+        // Own terminal = nearest while ADM has one open.
         val term = TerminalUtils.currentTerm
         val near = TERMINALS.indices.minByOrNull { TERMINALS[it].distanceToSqr(me.position()) }?.takeIf { TERMINALS[it].distanceTo(me.position()) <= REACH }
         if (term != null && near != null && me.containerMenu !== me.inventoryMenu) {
@@ -151,12 +136,11 @@ object TermProgress {
             share(byteArrayOf(7, 255.toByte(), 0, 0, 0, 0))
         }
 
-        // Simon Says, while you're at it and section 1's device isn't done: rounds done and presses into the next, from
-        // engineerClient's solver.
+        // SS progress from EC solver while S1 device not done.
         if (!TermInfo.deviceDone(1) && SimonSaysTracker.active() && me.position().distanceTo(SS_DEVICE) <= SS_RANGE) {
             val shown = SimonSaysTracker.shownRound
             val pressed = SimonSaysTracker.pressedInRound
-            // The round's lights went (or a new show began) before all of it was pressed: a fail or a restart.
+            // Lights gone / new show before all pressed = fail or restart.
             if (shown < ssShown && ssPressed < ssShown) ssRounds = 0
             if (shown > 0) {
                 if (ssStart == 0L) ssStart = nowMs
@@ -172,9 +156,7 @@ object TermProgress {
         }
     }
 
-    // ------------------------------------------------------------------ what's heard
-
-    /** A kind 7 or 8 frame from linked teammate [sender] (lower case), [b] just past the kind; from PoseShare's threads. */
+    // Kind 7/8 frame from linked sender (lower case), b past kind byte; PoseShare threads.
     fun heard(sender: String, kind: Int, b: ByteBuffer) {
         val now = System.nanoTime()
         heardFrom.merge(sender, 1, Int::plus)
@@ -201,14 +183,17 @@ object TermProgress {
         }
     }
 
-    /** The terminal teammate [name] (lower case) has open, or closed in the last 3 s. */
+    fun melodyTerminal(): Pair<String, Int>? {
+        for ((name, t) in terms) if (t.type == TerminalTypes.MELODY) return name to t.terminal
+        return null
+    }
+
     fun lastTerminalOf(name: String): Int? =
         terms[name]?.terminal ?: closed[name]?.takeIf { System.nanoTime() - it.second < 3_000_000_000L }?.first
 
-    /** [name]'s entry made again from what it was. */
     private inline fun <T : Any> put(map: ConcurrentHashMap<String, T>, name: String, make: (T?) -> T) { map[name] = make(map[name]) }
 
-    /** The terminal as now heard: the same one as before keeps its open time (the first frame's, as later ones come late by however long they took) and when it last moved on. */
+    // Same terminal keeps first frame's open time (later frames arrive late).
     private fun termOf(terminal: Int, type: TerminalTypes, left: Int, total: Int, openedAt: Long, was: Term?, now: Long): Term {
         val same = was?.takeIf { it.terminal == terminal && it.type == type && kotlin.math.abs(it.openedAt - openedAt) < 1_500_000_000L }
         val opened = same?.openedAt ?: openedAt
@@ -232,22 +217,13 @@ object TermProgress {
         return Ss(rounds, pressed, started, stepAt, now)
     }
 
-    // ------------------------------------------------------------------ the countdown
-
-    /**
-     * One task's countdown: its steps (ms each, worked out once from [PartySkill]) and what it shows. [id] tells a new task
-     * from the one before (another terminal, or Simon Says started over).
-     */
+    // Steps ms (from PartySkill, once). id distinguishes new task (other terminal / SS restart).
     private class Countdown(val id: String, val steps: DoubleArray) {
         var shownMs = Double.MAX_VALUE
         var done = 0
     }
     private val countdowns = ConcurrentHashMap<String, Countdown>()
 
-    /**
-     * Ms to show for [key]: through the step in progress (from [stepAt]) and the steps after it, waiting at the step's end
-     * until it's done; never more than shown before unless the task went back.
-     */
     private fun countdown(key: String, id: String, done: Int, stepAt: Long, now: Long, steps: () -> DoubleArray): Pair<Double, Boolean> {
         val c = countdowns[key]?.takeIf { it.id == id } ?: Countdown(id, steps()).also { countdowns[key] = it }
         val s = c.steps
@@ -261,7 +237,7 @@ object TermProgress {
         return c.shownMs to waiting
     }
 
-    /** A terminal's steps: the first click, then each click after (Melody, which isn't clicks, as one step). */
+    // First click, then each click; Melody = one step.
     private fun termSteps(name: String, t: Term): DoubleArray {
         val solve = PartySkill.solveMs(name, t.type) ?: 2000.0
         if (t.type == TerminalTypes.MELODY || t.total == 0) return doubleArrayOf(solve)
@@ -270,11 +246,8 @@ object TermProgress {
         return DoubleArray(t.total) { if (it == 0) first else click }
     }
 
-    /**
-     * Simon Says' steps, as the device runs: each round's show (round 1 four ticks after the start press, each later one six
-     * after its last press; a lamp every 8 ticks; the buttons back 10 after the last) and its first press as one step, then
-     * each press after; presses as quick as that player usually is.
-     */
+    // SS device timing: round 1 show +4t after start press, later +6t after last press; lamp every 8t; buttons back +10t after last lamp.
+    // Step = show + first press, then each press.
     private fun ssSteps(name: String): DoubleArray {
         val press = PartySkill.pressMs(name) ?: PRESS_MS
         val out = ArrayList<Double>(SS_PRESSES)
@@ -292,12 +265,9 @@ object TermProgress {
     private fun ssCountdown(name: String, s: Ss, now: Long) =
         countdown("s:$name", "${s.startedAt}", s.done, s.stepAt, now) { ssSteps(name) }
 
-    /** "1.4", yellow while counting, orange while it waits on a step that's late. */
     private fun clock(c: Pair<Double, Boolean>) = (if (c.second) "§6" else "§e") + String.format(java.util.Locale.ROOT, "%.1f", c.first / 1000.0)
 
-    // ------------------------------------------------------------------ drawing
-
-    /** Their name as the game spells it (what's heard is lower case). */
+    // Game's spelling; heard names are lower case.
     private fun shown(name: String): String = DungeonUtils.dungeonTeammates.firstOrNull { it.name.equals(name, true) }?.name ?: name
 
     private fun drawLabels(ev: RenderExtractEvent) {
@@ -313,7 +283,6 @@ object TermProgress {
     private const val BAR_W = 40
     private const val ROW_H = 10
 
-    /** Rows of a name, a bar ([fraction] filled) and an optional clock, the names in one column. */
     private fun rows(gfx: GuiGraphicsExtractor, rows: List<Triple<String, Double, String?>>): Pair<Int, Int> {
         if (rows.isEmpty()) return 0 to 0
         val nameW = rows.maxOf { gfx.textDim(it.first, 0, 0, Colors.WHITE).first }
@@ -334,11 +303,21 @@ object TermProgress {
         return w to rows.size * ROW_H
     }
 
+    // Exactly when drawTerms/drawSs draw rows.
+    fun hasTermRows(): Boolean {
+        if (terms.isNotEmpty() || MelodyMessage.hasSocketProgress()) return true
+        if (!TerminalSection.progressChatMelody) return false
+        val now = System.nanoTime()
+        return MelodyChat.heard().values.any { now - it.at <= CHAT_MELODY_NS }
+    }
+
+    fun hasSs(): Boolean = sses.isNotEmpty()
+
     fun drawTerms(gfx: GuiGraphicsExtractor, example: Boolean): Pair<Int, Int> {
         if (!example && !TerminalSection.progressOn) return 0 to 0
         if (example) return rows(gfx, listOf(Triple("§bSoloF7", 0.6, "§e0.9"), Triple("§bTheBadOne", 0.3, "§63.2")))
         val now = System.nanoTime()
-        // Melody for teammates with no frame of their own: Odin's socket, else the party chat. No countdown, which rows() leaves out for null.
+        // Melody for teammates without frames: Odin socket, else party chat. No countdown (rows() omits null).
         val fromSocket = MelodyMessage.socketProgress().filterKeys { name -> terms.keys.none { it.equals(name, ignoreCase = true) } }
         val fromChat = if (!TerminalSection.progressChatMelody) emptyList() else MelodyChat.heard().entries
             .filter { (name, h) -> now - h.at <= CHAT_MELODY_NS && terms.keys.none { it.equals(name, ignoreCase = true) } && fromSocket.keys.none { it.equals(name, ignoreCase = true) } }
@@ -350,7 +329,7 @@ object TermProgress {
             val c = if (TerminalSection.progressCountdown) termCountdown(name, t, now) else null
             val fraction = when {
                 t.total > 0 -> t.done.toDouble() / t.total
-                // Melody isn't clicks: how far through the time it usually takes.
+                // Melody: fraction of usual duration.
                 else -> (now - t.openedAt) / 1e6 / (PartySkill.solveMs(name, t.type) ?: 5000.0)
             }
             Triple("§b${shown(name)}", fraction, c?.let { clock(it) })

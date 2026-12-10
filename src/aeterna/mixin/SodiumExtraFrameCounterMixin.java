@@ -11,10 +11,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/**
- * Skips Sodium Extra's per-frame {@code FrameCounter.onFrame()} allocation and 500 ms percentile
- * stream-sorting when Sodium Extra's own FPS overlay and F3 debug overlay are both hidden.
- */
+// Skips Sodium Extra FrameCounter.onFrame() alloc + 500 ms percentile sort while its FPS overlay and F3 both hidden.
 @Pseudo
 @Mixin(targets = "me.flashyreese.mods.sodiumextra.client.FrameCounter", remap = false)
 abstract class SodiumExtraFrameCounterMixin {
@@ -25,10 +22,7 @@ abstract class SodiumExtraFrameCounterMixin {
    private static boolean aeterna$initSucceeded;
 
    @Unique
-   private static Method aeterna$optionsMethod;
-
-   @Unique
-   private static Field aeterna$extraSettingsField;
+   private static Object aeterna$cachedExtraSettings;
 
    @Unique
    private static Field aeterna$showFpsField;
@@ -37,34 +31,48 @@ abstract class SodiumExtraFrameCounterMixin {
    private static Field aeterna$showFpsExtendedField;
 
    @Unique
+   private static boolean aeterna$cachedFpsEnabled = true;
+
+   @Unique
+   private static int aeterna$pollCountdown;
+
+   @Unique
    private static boolean aeterna$isSodiumExtraFpsEnabled() {
       if (!aeterna$initAttempted) {
          aeterna$initAttempted = true;
          try {
             Class<?> clientMod = Class.forName("me.flashyreese.mods.sodiumextra.client.SodiumExtraClientMod");
-            aeterna$optionsMethod = clientMod.getMethod("options");
-            Object opts = aeterna$optionsMethod.invoke(null);
-            aeterna$extraSettingsField = opts.getClass().getField("extraSettings");
-            Object extra = aeterna$extraSettingsField.get(opts);
+            Method optionsMethod = clientMod.getMethod("options");
+            Object opts = optionsMethod.invoke(null);
+            Field extraSettingsField = opts.getClass().getField("extraSettings");
+            Object extra = extraSettingsField.get(opts);
             Class<?> extraClass = extra.getClass();
+            aeterna$cachedExtraSettings = extra;
             aeterna$showFpsField = extraClass.getField("showFps");
             aeterna$showFpsExtendedField = extraClass.getField("showFPSExtended");
             aeterna$initSucceeded = true;
+            aeterna$cachedFpsEnabled = aeterna$showFpsField.getBoolean(extra) || aeterna$showFpsExtendedField.getBoolean(extra);
+            aeterna$pollCountdown = 128;
          } catch (Throwable t) {
             Aeterna.LOG.warn("SodiumExtraFrameCounterMixin reflection init failed; keeping FrameCounter active", t);
             aeterna$initSucceeded = false;
+            aeterna$cachedFpsEnabled = true;
          }
+         return aeterna$cachedFpsEnabled;
       }
       if (!aeterna$initSucceeded) {
          return true;
       }
-      try {
-         Object opts = aeterna$optionsMethod.invoke(null);
-         Object extra = aeterna$extraSettingsField.get(opts);
-         return aeterna$showFpsField.getBoolean(extra) || aeterna$showFpsExtendedField.getBoolean(extra);
-      } catch (Throwable t) {
-         return true;
+      if (--aeterna$pollCountdown <= 0) {
+         aeterna$pollCountdown = 128;
+         try {
+            Object extra = aeterna$cachedExtraSettings;
+            aeterna$cachedFpsEnabled = aeterna$showFpsField.getBoolean(extra) || aeterna$showFpsExtendedField.getBoolean(extra);
+         } catch (Throwable t) {
+            aeterna$cachedFpsEnabled = true;
+         }
       }
+      return aeterna$cachedFpsEnabled;
    }
 
    @Inject(method = "onFrame", at = @At("HEAD"), cancellable = true, remap = false)

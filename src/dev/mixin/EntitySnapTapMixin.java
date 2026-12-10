@@ -16,13 +16,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import java.util.Set;
 
-/**
- * Dungeon Recorder: the moves the packet handlers apply without going through
- * Entity.moveOrInterpolateTo (EntityMoveTapMixin), so the emove stream misses none. A position sync
- * snaps (Entity.snapTo) an entity that is not ticking or jumps more than 64 blocks; a teleport that
- * does not interpolate sets the position and rotation directly (setValuesFromPositionPacket). Each
- * is written as an emove row after the move, with interp 0 and the snap flag.
- */
+// Dungeon Recorder: moves applied w/o Entity.moveOrInterpolateTo (EntityMoveTapMixin) so emove misses none: position sync snapTo
+// (non-ticking entity or >64 block jump), non-interpolating teleport (setValuesFromPositionPacket). Each -> emove row after move, interp 0 + snap flag
 @Mixin(ClientPacketListener.class)
 public class EntitySnapTapMixin {
 
@@ -34,7 +29,7 @@ public class EntitySnapTapMixin {
     )
     private void dc$recSyncSnap(ClientboundEntityPositionSyncPacket packet, CallbackInfo ci) {
         if (!EntityCapture.movesOn) return;
-        // The recorder must never break the game: whatever it hits stays here.
+        // recorder must never break game: swallow everything
         try {
             ClientLevel level = Minecraft.getInstance().level;
             Entity e = level == null ? null : level.getEntity(packet.id());

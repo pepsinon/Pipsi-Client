@@ -13,13 +13,8 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/**
- * Dungeon Recorder: the exact bytes of every frame the client is about to decode (packet id and
- * payload, after decryption and decompression), for the raw sidecar. Copies the readable bytes
- * without moving the reader index or keeping the buffer; WireTap decides whether the frame belongs
- * to the game connection and is being recorded. require = 0: a changed target only loses the raw
- * bytes, never the game.
- */
+// raw sidecar: frame bytes [id varint][payload] post decrypt/decompress; copies w/o moving reader index or keeping buf.
+// WireTap decides game-conn/recording. require=0: changed target only loses raw bytes
 @Mixin(PacketDecoder.class)
 public abstract class PacketDecoderTapMixin {
 

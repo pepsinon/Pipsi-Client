@@ -8,10 +8,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/**
- * {@link BlockInstaclear}: a left click (the swing Hypixel opens a door on), holding it, or a right click aimed at a
- * wither door whose room isn't ready is cancelled here, before the game sends anything.
- */
+// BlockInstaclear: left click/hold (the swing Hypixel opens doors on) or right click aimed at a wither door whose room isn't ready -> cancelled before anything is sent.
 @Mixin(Minecraft.class)
 public class BlockInstaclearMixin {
 

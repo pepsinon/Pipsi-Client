@@ -11,6 +11,8 @@ import com.adm.clickgui.settings.impl.SelectorSetting
 import com.adm.commands.fetchAndDisplayCataStats
 import com.adm.events.GuiEvent
 import com.adm.events.MessageEvent
+import com.adm.events.ScreenCloseEvent
+import com.adm.events.TickEvent
 import com.adm.events.core.on
 import com.adm.features.Module
 import com.adm.utils.formatNumber
@@ -24,10 +26,12 @@ import com.adm.utils.network.hypixelapi.HypixelData
 import com.adm.utils.network.hypixelapi.RequestUtils
 import com.adm.utils.noControlCodes
 import com.adm.utils.romanToInt
+import com.adm.utils.toFixed
 import com.adm.utils.sendCommand
 import com.adm.utils.skyblock.PartyUtils
 import com.adm.utils.skyblock.dungeon.DungeonClass
 import com.adm.utils.skyblock.dungeon.Floor
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -92,9 +96,9 @@ object BetterPartyFinder : Module(
     private val classes = DungeonClass.entries.filter { it != DungeonClass.EMPTY }
     private val listingSlots = setOf(10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23, 24, 25, 28, 29, 30, 31, 32, 33, 34)
 
-    /** What the tooltip shows of a member; PBs by floor number, NaN when none. */
+    // pb/pbMaster indexed by floor; NaN = none
     private class Stats(val cata: Int, val secrets: Long, val avgSecrets: Double, val mp: Int?, val pb: DoubleArray, val pbMaster: DoubleArray)
-    private class Fetched(val stats: Stats?, val time: Long = System.currentTimeMillis())
+    private class Fetched(val stats: Stats?, val until: Long)
 
     private fun pbs(t: HypixelData.DungeonTypeData) = DoubleArray(8) { t.fastestTimeSPlus["$it"] ?: Double.NaN }
 
@@ -110,6 +114,15 @@ object BetterPartyFinder : Module(
     private val fetches = AtomicInteger()
     private var shownUntil = Long.MAX_VALUE
     private val fetchPermits = Semaphore(5)
+    // listed members waiting for a background fetch; key -> name, guarded by itself
+    private val queued = LinkedHashMap<String, String>()
+    private var draining = false
+    private val seen = arrayOfNulls<ItemStack>(35)
+
+    private const val STATS_TTL_MS = 2 * 60 * 60 * 1000L
+    private const val FAILED_TTL_MS = 60 * 1000L
+    // proxy limit unpublished: paced like one Hypixel key (120/min)
+    private const val PREFETCH_GAP_MS = 500L
 
     init {
         on<MessageEvent.Chat> {
@@ -174,6 +187,23 @@ object BetterPartyFinder : Module(
             }
         }
 
+        on<TickEvent.End> {
+            if (!wantStats()) return@on
+            val screen = mc.gui.screen() as? AbstractContainerScreen<*> ?: return@on
+            if (inDungeonFinder(screen)) prefetchListed(screen)
+        }
+
+        on<ScreenCloseEvent> {
+            seen.fill(null)
+            // fresh() already ignores these; dropped so the map doesn't grow with every listed player
+            val now = System.currentTimeMillis()
+            profiles.values.removeIf { now >= it.until }
+            synchronized(queued) {
+                pending.removeAll(queued.keys)
+                queued.clear()
+            }
+        }
+
         on<GuiEvent.SlotClick> {
             if (!autoKickToggle || !fromListing) return@on
             val screen = screen as? AbstractContainerScreen<*> ?: return@on
@@ -190,7 +220,7 @@ object BetterPartyFinder : Module(
         screen.menu.slots.firstOrNull { it.item.hoverName.string == name }?.item?.lore
             ?.firstNotNullOfOrNull { it.string.noControlCodes.substringAfter("Currently Selected: ", "").takeIf(String::isNotEmpty) }
 
-    /** The Group Builder's confirm: its dungeon type, floor and a time in its note become the auto-kick requirements. */
+    // Group Builder confirm: dungeon type + floor + time in note -> auto-kick reqs
     private fun readListing(screen: AbstractContainerScreen<*>) {
         val type = selected(screen, "Select Dungeon Type") ?: return
         val number = selected(screen, "Select Floor")?.substringAfter("Floor ", "")?.takeIf { it.isNotEmpty() }?.let(::romanToInt) ?: return
@@ -221,7 +251,7 @@ object BetterPartyFinder : Module(
         return finderOpen
     }
 
-    // The Party Finder of other activities shares the title; only the dungeon one shows Combat Level nowhere on its nether star.
+    // other activities' PF share title "Party Finder"; dungeon PF = nether star lore lacks "Combat Level"
     private fun isDungeonFinder(screen: AbstractContainerScreen<*>, star: ItemStack?): Boolean {
         if (star == null || !star.`is`(Items.NETHER_STAR) || screen.title.string != "Party Finder") return false
         val line = star.lore.getOrNull(5)?.string ?: return false
@@ -274,18 +304,18 @@ object BetterPartyFinder : Module(
             (ignoreOwnClass || finderClass.let { it == null || it !in m.taken })
 
     fun drawSlotBack(screen: AbstractContainerScreen<*>, graphics: GuiGraphicsExtractor, slot: Slot) {
-        if (!canJoinHighlight || slot.index !in listingSlots) return
+        if (!enabled || !canJoinHighlight || slot.index !in listingSlots) return
         val stack = slot.item.takeUnless { it.isEmpty || !it.`is`(Items.PLAYER_HEAD) } ?: return
-        if (!enabled || !inDungeonFinder(screen)) return
+        if (!inDungeonFinder(screen)) return
         val color = if (canJoin(marksOf(slot.index, stack))) 0xA055FF55.toInt() else 0xA0FF5555.toInt()
         graphics.fill(slot.x, slot.y, slot.x + 16, slot.y + 16, color)
     }
 
     fun drawSlot(screen: AbstractContainerScreen<*>, graphics: GuiGraphicsExtractor, slot: Slot) {
-        if (!showLevelReq && !showMissingOverlay && !showMemberCount) return
+        if (!enabled || !showLevelReq && !showMissingOverlay && !showMemberCount) return
         if (slot.index !in listingSlots) return
         val stack = slot.item.takeUnless { it.isEmpty || !it.`is`(Items.PLAYER_HEAD) } ?: return
-        if (!enabled || !inDungeonFinder(screen)) return
+        if (!inDungeonFinder(screen)) return
 
         val m = marksOf(slot.index, stack)
         if (showLevelReq && m.levelReq != null)
@@ -331,7 +361,7 @@ object BetterPartyFinder : Module(
     }
     private var parsed: Parsed? = null
 
-    // The tooltip asks every frame; a listing's lines only change with its stack.
+    // tooltip queries every frame; cache per stack
     private fun parse(stack: ItemStack, lines: List<Component>): Parsed {
         parsed?.let { if (it.stack === stack && it.size == lines.size) return it }
         var floor = 0
@@ -360,11 +390,10 @@ object BetterPartyFinder : Module(
         }).also { p.missingLine = it; p.missingFor = mine; p.missingHex = hex }
     }
 
-    /** Returns [lines] itself when there is nothing to change. */
     fun decorateTooltip(screen: AbstractContainerScreen<*>, stack: ItemStack, lines: List<Component>): List<Component> {
         if (!listing(screen, stack)) return lines
         val p = parse(stack, lines)
-        val wantStats = tooltipCata || tooltipSecrets || tooltipMp || tooltipPb
+        val wantStats = wantStats()
         val missing = if (showMissingTooltip) missingLine(p) else null
         if (wantStats && !p.requested) {
             p.requested = true
@@ -384,39 +413,104 @@ object BetterPartyFinder : Module(
         return out
     }
 
-    private fun fresh(key: String) = profiles[key]?.takeIf { System.currentTimeMillis() - it.time < 10 * 60 * 1000L }
+    private fun wantStats() = tooltipCata || tooltipSecrets || tooltipMp || tooltipPb
 
-    private fun fetchStats(name: String, key: String) = scope.launch {
-        fetchPermits.withPermit {
-            val result = RequestUtils.getProfile(name)
-            profiles[key] = Fetched(result.getOrNull()?.memberData?.let(::statsOf))
-            pending.remove(key)
-            fetches.incrementAndGet()
+    private fun fresh(key: String) = profiles[key]?.takeIf { System.currentTimeMillis() < it.until }
+
+    // failures retry soon so a capped proxy doesn't pin "Failed" for the whole TTL
+    private suspend fun fetch(name: String, key: String): Fetched {
+        val result = fetchPermits.withPermit { RequestUtils.getProfile(name) }
+        val now = System.currentTimeMillis()
+        val fetched = if (result.isSuccess) Fetched(result.getOrNull()?.memberData?.let(::statsOf), now + STATS_TTL_MS)
+            else Fetched(null, now + FAILED_TTL_MS)
+        profiles[key] = fetched
+        pending.remove(key)
+        fetches.incrementAndGet()
+        return fetched
+    }
+
+    // hovered: jumps the background queue
+    private fun claim(key: String): Boolean =
+        fresh(key) == null && (synchronized(queued) { queued.remove(key) != null } || pending.add(key))
+
+    private fun prefetchListed(screen: AbstractContainerScreen<*>) {
+        var names: ArrayList<String>? = null
+        for (i in listingSlots) {
+            val stack = screen.menu.slots.getOrNull(i)?.item ?: continue
+            if (stack === seen[i]) continue
+            seen[i] = stack
+            if (!stack.`is`(Items.PLAYER_HEAD)) continue
+            for (line in stack.lore) {
+                val m = partyMemberRegex.matchEntire(line.string.noControlCodes) ?: continue
+                val list = names ?: ArrayList<String>().also { names = it }
+                list.add(m.groupValues[1])
+            }
+        }
+        val listed = names ?: return
+        synchronized(queued) {
+            for (name in listed) {
+                val key = name.lowercase()
+                if (fresh(key) == null && pending.add(key)) queued[key] = name
+            }
+            if (draining || queued.isEmpty()) return
+            draining = true
+        }
+        scope.launch { drain() }
+    }
+
+    private suspend fun drain() {
+        RequestUtils.prefetchUuids(synchronized(queued) { queued.values.toList() })
+        while (true) {
+            val (key, name) = synchronized(queued) {
+                val k = queued.keys.firstOrNull() ?: run { draining = false; return }
+                k to queued.remove(k)!!
+            }
+            fetch(name, key)
+            delay(PREFETCH_GAP_MS)
         }
     }
 
-    // One name lookup for the whole party before its profile requests.
+    // one batched name->uuid lookup per party before profile reqs
     private fun requestStats(p: Parsed) {
-        val names = p.members.mapNotNull { m -> m?.name?.takeIf { fresh(it.lowercase()) == null && pending.add(it.lowercase()) } }
+        val names = p.members.mapNotNull { m -> m?.name?.takeIf { claim(it.lowercase()) } }
         if (names.isEmpty()) return
         scope.launch {
             RequestUtils.prefetchUuids(names)
-            for (name in names) fetchStats(name, name.lowercase())
+            for (name in names) scope.launch { fetch(name, name.lowercase()) }
         }
+    }
+
+    fun lookup(name: String) {
+        val key = name.lowercase()
+        fresh(key)?.let { return printStats(name, it.stats) }
+        modMessage("§aFetching Party Finder stats for §6$name§a...")
+        synchronized(queued) { queued.remove(key) }
+        pending.add(key)
+        scope.launch { printStats(name, fetch(name, key).stats) }
+    }
+
+    private fun printStats(name: String, stats: Stats?) {
+        if (stats == null) return modMessage("§cNo stats for §6$name§c.")
+        val pbs = buildString {
+            for (f in 1..7) if (!stats.pb[f].isNaN()) append(" §eF$f §7${mmss(stats.pb[f].toLong())}")
+            for (f in 1..7) if (!stats.pbMaster[f].isNaN()) append(" §cM$f §7${mmss(stats.pbMaster[f].toLong())}")
+        }
+        modMessage("§b$name§7: Cata §6${stats.cata} §8| §7Secrets §a${formatNumber(stats.secrets.toString())} " +
+            "§8(§b${stats.avgSecrets.toFixed(1)}§7/run§8) §8| §7MP §d${stats.mp ?: "API off"}\n§7S+ PB:${pbs.ifEmpty { " §8none" }}")
     }
 
     private fun memberStats(name: String, floor: Int, master: Boolean): String {
         val key = name.lowercase()
         val fetched = fresh(key)
         if (fetched == null) {
-            if (pending.add(key)) fetchStats(name, key)
+            if (claim(key)) scope.launch { fetch(name, key) }
             return "§7(Loading...)"
         }
-        shownUntil = minOf(shownUntil, fetched.time + 10 * 60 * 1000L)
+        shownUntil = minOf(shownUntil, fetched.until)
         val stats = fetched.stats ?: return "§c(Failed)"
         return buildString {
             if (tooltipCata) append("§b(§6${stats.cata}§b)§r ")
-            if (tooltipSecrets) append("§8[§a${stats.secrets}§8/§b${"%.2f".format(stats.avgSecrets)}§8]§r ")
+            if (tooltipSecrets) append("§8[§a${stats.secrets}§8, §b${"%.1f".format(stats.avgSecrets)}§7/run§8]§r ")
             if (tooltipMp) append("§8[§d${stats.mp ?: "API off"}§8]§r ")
             if (tooltipPb) {
                 val pb = (if (master) stats.pbMaster else stats.pb).getOrNull(floor) ?: Double.NaN

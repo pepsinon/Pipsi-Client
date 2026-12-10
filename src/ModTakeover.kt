@@ -13,29 +13,27 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
-/**
- * Runs before any mod reads its settings. On a fresh install Odin's, Devonian's and Blade Addons' configs are copied to
- * config/engineerclient/imported for [com.engineerclient.misc.ModImport], and Odin's settings for ADM's modules become ADM's. On a fresh
- * install or a new Engineer Client version, what Engineer Client also does is switched off in those mods' configs; nothing else in them changes.
- */
+// PreLaunch, before other mods read configs. Fresh install: copy Odin/Devonian/Blade Addons configs -> ImportTables.IMPORTED (for ModImport) + Odin's ADM_NAMES modules -> adm-config.json. Fresh install or new EC version: switch off overlapping features in those configs; nothing else touched.
 object ModTakeover : PreLaunchEntrypoint {
     private val logger = LoggerFactory.getLogger("engineerclient")
     private val gson = GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create()
 
-    /** Odin modules with the same name and settings as Pepsi Client's (this build's) modules. */
+    // Odin modules with identical name+settings in ADM.
     private val ADM_NAMES = setOf(
-        "Blessing Display", "Better Party Finder", "Camera", "Chat Commands", "Command Keybinds",
-        "Croesus", "Door Highlight", "Dungeon Map", "Etherwarp", "Leap Menu", "Livid Solver",
-        "Mage Beam", "Melody Message", "Mimic", "Player Size", "Slot Binds", "Spirit Bear",
-        "Splits", "Spring Boots", "Terracotta Timer", "Waypoints",
+        "Better Party Finder", "Blessing Display", "Blood Camp", "Camera", "Chat Commands",
+        "Command Keybinds", "Croesus", "Door Highlight", "Dungeon Map", "Etherwarp", "Gyro Wand",
+        "Invincibility Timer", "Leap Menu", "Livid Solver", "Mage Beam", "Melody Message",
+        "Mimic", "Player Display", "Player Size", "Ragnarock",
+        "Slot Binds", "Spirit Bear", "Splits", "Spring Boots", "Terracotta Timer",
+        "Waypoints", "Wither Dragons",
     )
-    private val ODIN_TAKEN = ADM_NAMES + ImportTables.ODIN.keys + setOf("Dungeon Queue")
+    private val ODIN_TAKEN = ADM_NAMES + ImportTables.ODIN.keys + setOf("Dungeon Queue", "Tick Timers")
 
     private val switched = mutableListOf<String>()
 
     fun announce() {
         if (switched.isEmpty()) return
-        EngineerClient.msg("§7Switched off what Pepsi Client also does: §f${switched.joinToString("§7, §f")}")
+        EngineerClient.msg("§7Switched off what Engineer Client also does: §f${switched.joinToString("§7, §f")}")
         switched.clear()
     }
 
@@ -50,10 +48,10 @@ object ModTakeover : PreLaunchEntrypoint {
 
         if (!File(config, "engineerclient/config.json").exists()) {
             val saved = File(config, ImportTables.IMPORTED)
-            // A copy already there is from a launch that stopped before the import, taken before anything was switched off.
+            // Existing copy = from a launch that died before import, taken before anything was switched off.
             val kept = listOf(odin, devonian, blade).count { keep(it, File(saved, it.name)) }
             if (kept > 0) File(saved, ImportTables.PENDING).let { if (!it.exists()) it.createNewFile() }
-            val adm = File(config, "adm/pepsi-config.json")
+            val adm = File(config, "adm/adm-config.json")
             val odinJson = (read(File(saved, odin.name)) ?: read(odin)) as? JsonArray
             if (!adm.exists() && odinJson != null) {
                 val own = JsonArray().apply { odinJson.filter { (it as? JsonObject)?.get("name")?.asString in ADM_NAMES }.forEach(::add) }
@@ -62,7 +60,7 @@ object ModTakeover : PreLaunchEntrypoint {
             }
         }
 
-        // only on a new install or version, so a module switched back on by hand stays on
+        // Only on new install/version: a module re-enabled by hand stays on.
         val stamp = File(config, "engineerclient/takeover-version")
         val version = FabricLoader.getInstance().getModContainer("engineerclient").map { it.metadata.version.friendlyString }.orElse("?")
         if (stamp.isFile && stamp.readText().trim() == version) return
@@ -87,7 +85,6 @@ object ModTakeover : PreLaunchEntrypoint {
         stamp.writeText(version)
     }
 
-    /** Copies [from] to [to] unless [to] is already there; true when [to] is there afterwards. */
     private fun keep(from: File, to: File): Boolean {
         if (to.isFile) return true
         if (!from.isFile) return false

@@ -21,15 +21,9 @@ import kotlin.math.min
 import kotlin.random.Random
 import net.minecraft.world.level.block.Blocks as B
 
-/**
- * A boss as Hypixel shows it: a plain wither (no name of its own; [inv] invulnerable ticks, 200 for
- * Maxor's smaller pale look), its blue armour driven by fake health (1 = on, 1000 = off), and its
- * name on a separate marker stand 3.7 above it (3.6875 client side: Hypixel's 1/32 positions), as
- * `§e﴾ §r§8<U+E085>§r§5<U+E073> §r§c§l<Name>§r §e﴿` (the two are Hypixel's
- * resource-pack icons). The name stand can come [tagDelay] ticks after the wither (Maxor's: ~17).
- * Each `[BOSS]` line also shows a `§4§l<line>` stand 4.1 above it for ~41 ticks ([speak]). Moved by
- * the phase; no AI.
- */
+// Boss as Hypixel shows it: plain wither, inv = invulnerable ticks (200 = Maxor's smaller pale look); blue armour via fake health (1 on, 1000 off).
+// Name on separate marker stand 3.7 above (3.6875 client: 1/32 pos) as `§e﴾ §r§8<U+E085>§r§5<U+E073> §r§c§l<Name>§r §e﴿` (resource-pack icons); may come tagDelay t after wither (Maxor ~17).
+// Each [BOSS] line: `§4§l<line>` stand 4.1 above ~41t (speak). Moved by phase; no AI.
 class BossWither(val name: String, at: Vec3, inv: Int = 1, armoured: Boolean = true, tagDelay: Int = 0) {
     val e: WitherBoss = SimWither(Sim.level).also { w ->
         w.setNoAi(true); w.isSilent = true; w.isPermanentlyInvulnerable = true; w.setNoGravity(true)
@@ -66,18 +60,14 @@ class BossWither(val name: String, at: Vec3, inv: Int = 1, armoured: Boolean = t
         Sim.spawn(s)
     }
 
-    /**
-     * A `[BOSS]` line's stand over the wither, from the tick of the line for [SPEECH_TICKS] (measured:
-     * same tick, gone 41-42 later). Said before the name stand is
-     * up (Maxor's first line), it comes with the name stand, and goes at the same time.
-     */
+    // measured: same tick as line, gone 41-42t later. Said before name stand up (Maxor first line): appears + leaves with it.
     fun speak(line: String) {
         if (removed) return
         val text = "§4§l$line"
         speechText = text
         speechUntil = Fight.serverTick + if (name == "Goldor") GOLDOR_SPEECH_TICKS else SPEECH_TICKS
         speech?.discard(); speech = null
-        // Hypixel's speech stand spawns in the same tick as the chat line (almost always).
+        // Hypixel: speech stand spawns same tick as chat line (almost always)
         if (tag != null) showSpeech()
     }
 
@@ -88,11 +78,11 @@ class BossWither(val name: String, at: Vec3, inv: Int = 1, armoured: Boolean = t
         Fight.later(speechUntil - Fight.serverTick, "$name speech end") { if (speech === s) { s.discard(); speech = null } }
     }
 
-    /** Blue armour on (health 1) or off (health above half). */
+    // armour on = health 1; off = > half
     fun armour(on: Boolean) { if (e.health > 0f) e.health = if (on) 1f else e.maxHealth }
     val armoured get() = e.health > 0f && e.health <= e.maxHealth / 2
 
-    /** The vanilla death animation (health 0); remove it ~20 ticks later. */
+    // vanilla death anim (health 0); caller removes ~20t later
     fun dieAnim() { e.health = 0f; tag?.discard(); speech?.discard() }
 
     fun moveTo(p: Vec3, faceTo: Vec3? = null) {
@@ -105,7 +95,6 @@ class BossWither(val name: String, at: Vec3, inv: Int = 1, armoured: Boolean = t
         speech?.snapTo(p.x, p.y + SPEECH_Y, p.z, 0f, 0f)
     }
 
-    /** One step toward [target] of at most [speed]; true when there. */
     fun step(target: Vec3, speed: Double, face: Vec3? = target): Boolean {
         val d = target.subtract(pos)
         val len = d.length()
@@ -124,27 +113,20 @@ class BossWither(val name: String, at: Vec3, inv: Int = 1, armoured: Boolean = t
         const val TAG_Y = 3.6875
         const val SPEECH_Y = 4.09375
         const val SPEECH_TICKS = 41
-        /** Goldor's line stands last longer: 61 ticks (the usual measured value). */
+        // Goldor line stands last 61t (usual measured)
         const val GOLDOR_SPEECH_TICKS = 61
         private val live = HashMap<String, BossWither>()
 
-        /** From [Sim.boss]: the line's stand over that boss, while it is up. */
         fun speak(name: String, line: String) { live[name]?.takeIf { !it.removed && !it.e.isRemoved }?.speak(line) }
     }
 }
 
-/**
- * A boss's wither. The sim world is peaceful (no mobs of its own), and vanilla deletes every wither in a peaceful
- * world each tick; this one stays. With no AI it never charges up, shoots or breaks blocks.
- */
+// Sim world is peaceful; vanilla deletes peaceful withers every tick -> override. No AI: never charges/shoots/breaks.
 class SimWither(level: net.minecraft.world.level.Level) : WitherBoss(EntityTypes.WITHER, level) {
     override fun checkDespawn() {}
 }
 
-/**
- * The fight's one boss bar (Hypixel's: `§c§lMaxor`... with its own progress). The withers' own
- * bars are hidden.
- */
+// Fight's single boss bar (Hypixel `§c§lMaxor`... w/ own progress); withers' own bars hidden (hideOwn).
 object BossBar {
     private var bar: ServerBossEvent? = null
 
@@ -153,17 +135,15 @@ object BossBar {
             BossEvent.BossBarColor.RED, BossEvent.BossBarOverlay.PROGRESS).also { bar = it }
         b.name = Sim.legacy(name)
         b.progress = progress.coerceIn(0f, 1f)
-        // Everyone in the sim sees it.
         val all = Sim.players()
         if (b.players.toSet() != all.toSet()) { b.removeAllPlayers(); all.forEach { b.addPlayer(it) } }
     }
 
-    /** A player who just came in sees the bar too. */
     fun showTo(p: net.minecraft.server.level.ServerPlayer) { bar?.let { if (p !in it.players) it.addPlayer(p) } }
 
     fun progress(f: Float) { bar?.progress = f.coerceIn(0f, 1f) }
 
-    /** Sends the bar's name, style and progress again (as main does once a second), unchanged. */
+    // Hypixel main resends name/style/progress 1/s unchanged
     fun resend() {
         val b = bar ?: return
         for (p in b.players) {
@@ -180,18 +160,16 @@ object BossBar {
         WitherBoss::class.java.declaredFields.firstOrNull { ServerBossEvent::class.java.isAssignableFrom(it.type) }?.apply { isAccessible = true }
     }
 
-    /** A wither's own boss bar, never shown (the fight's bar is [show]'s). */
     fun hideOwn(w: WitherBoss) { runCatching { (ownField?.get(w) as? ServerBossEvent)?.isVisible = false } }
 }
 
-/** The 3D-closest player to [p] (a player, or a bot standing in for one). */
+// 3D-closest player or bot
 internal fun closest(p: Vec3): Vec3 {
     val players = Sim.players().map { it.position() }
     val bots = Party.bots().filter { it.entity != null }.map { it.pos }
     return (players + bots).minByOrNull { it.distanceToSqr(p) } ?: p
 }
 
-/** Is the player looking at [at] within [degrees] and [range]. */
 fun lookingAt(at: Vec3, degrees: Double, range: Double): Boolean {
     val p = Sim.player ?: return false
     val eye = p.eyePosition
@@ -202,48 +180,22 @@ fun lookingAt(at: Vec3, degrees: Double, range: Double): Boolean {
     return cos >= Math.cos(Math.toRadians(degrees))
 }
 
-// ====================================================================== P1
-
-/**
- * P1, Maxor, as Hypixel runs it since the boss update (main from 2026-10-05/06: the alpha server's
- * fight). The intro on 42-tick lines (62 before);
- * crystals on the top platforms from +5 (their "Energy Crystal" / "CLICK HERE" stands ~23 later):
- * click one (or a stand) to pick it up, which puts it in your SkyBlock Menu slot and selects it.
- * Everything else runs on the 10-tick checks (t 0 mod 10):
- *  - the pylons open on the [OPEN] check (their stands appear: "Energy Crystal Missing" / "CLICK
- *    HERE"); a carrier on the pylon's platform is placed one tick after a check, a right-click on
- *    the pylon on the tick it arrives; each says "X/2" with X = 1 + this cycle's earlier placements
- *    already charged (28 ticks). The stands say "Crystal Active" ~20 later;
- *    the pylon's power line (19 sea lanterns in the floor, then its half of the ceiling T, then for
- *    the cycle's first crystal the centre and the column toward Maxor) lights ~1 block a tick;
- *  - "The Energy Laser is charging up!" 28 after the second placement; the beacon goes in on the
- *    [BEACON] check whatever the crystals do; the column (73, 223-224, 73, and 222 from beacon + 120)
- *    shows yellow / red / black;
- *  - a hit: a check, the laser charged, the beacon in, him within 3.5 of (73.5, 73.5) with his feet
- *    at y 225+ (no 10 s cooldown any more: the next hit waits only for the crystals to go round). The
- *    laser resets: the lines go dark from hit + 40, top crystals back at + 40, the cycle's placed
- *    ones gone at + 41 (one placed on the respawn tick stays); the pylons take crystals at once.
- * A hit takes his armour off and freezes him facing south at once, its stun line 6 later, until
- * "⚠ Maxor is enraged! ⚠" (the party's damage: mostly 6-12 ticks with a party, 240 at most), and he
- * moves 1-5 ticks after it. He first moves at [MOVE].
- * Taunt A comes 161 after the beacon (never stunned) or 161-164 after an enrage; a hit inside it is
- * silent, its stun line 62 after the taunt. He dies 1-9 ticks after the second hit (a party),
- * "I'M TOO YOUNG TO DIE AGAIN!" at stun 2 + 82 if he's still there, his platforms crumble at kill +
- * 59, despawn at kill + 80, Storm at kill + 62 once someone has fallen below y 196 into his arena
- * (2 ticks after the first who does, if later). The bar is his health, resent once a second: 0.95 at
- * a hit, falling while stunned, 0.25 once he breaks free, ~0.2 at the second hit, 0 at the kill.
- *
- * Measured on 240 post-update ADR recordings (ticks after his first line, as ADR counts
- * them) against the ones before, with the alpha server's Boss Recorder study for the crystal rules.
- * With bots, two carry (pick up, wait at their pylon, go back up for the respawn, as real
- * parties do) and one lures him from (73.6, 225, 77.2); everyone stays on his level until the kill
- * and drops to Storm 7-35 ticks after it; you can take either crystal yourself.
- */
+// P1 Maxor as Hypixel since boss update (main 2026-10-05/06 = alpha fight). Measured: 240 post-update ADR recordings vs pre (t from his first line, ADR count) + alpha Boss Recorder crystal study.
+// Intro lines 42t apart (62 pre). Top crystals from +5 (stands "Energy Crystal"/"CLICK HERE" ~23 later); click crystal/stand -> into SkyBlock Menu slot, selected.
+// Rest on 10t checks (t 0 mod 10): pylons open on OPEN check (stands "Energy Crystal Missing"/"CLICK HERE"); platform carrier placed 1t after a check, pylon right-click on arrival tick;
+//  each says "X/2", X = 1 + this cycle's earlier placements already charged (28t); stands "Crystal Active" ~20 later. Power line: 19 floor sea lanterns, then its half of ceiling T,
+//  then (cycle's first crystal) centre + column to Maxor, ~1 block/t. "The Energy Laser is charging up!" 28 after 2nd placement; beacon on BEACON check regardless;
+//  column (73, 223-224, 73; + 222 from beacon+120) yellow/red/black.
+// Hit: on check, laser charged, beacon in, him within 3.5 of (73.5,73.5) feet y>=225 (no 10 s cooldown now). Reset: lines dark from +40, top crystals back +40, placed gone +41 (one placed on respawn tick stays); pylons accept at once.
+// Hit -> armour off, frozen facing south, stun line +6, until "⚠ Maxor is enraged! ⚠" (party dmg: mostly 6-12t, max 240); moves 1-5t after. First move MOVE.
+// Taunt A 161 after beacon (never stunned) or 161-164 after enrage; hit during it silent, stun line taunt+62. Dies 1-9t after 2nd hit (party);
+// "I'M TOO YOUNG TO DIE AGAIN!" at stun2+82 if alive; platforms crumble kill+59, despawn kill+80; Storm at kill+62 once someone below y 196 (2t after first, if later).
+// Bar = health resent 1/s: 0.95 at hit, falls while stunned, 0.25 on break free, ~0.2 at 2nd hit, 0 at kill.
+// Bots: 2 carriers (pick up, wait at pylon, back up for respawn), 1 lure from LURE; all stay on his level till kill, drop to Storm 7-35t after. You may take either crystal.
 class P1Maxor : Fight.Phase("P1") {
     override val restart get() = Fight.Start.P1
     private lateinit var maxor: BossWither
 
-    /** A crystal on a top platform with its two stands (the first pair's come later, [labels]). */
     private inner class Top(val side: Int, stands: Boolean) {
         val e = spawnCrystal(TOPS[side])
         var name: ArmorStand? = null
@@ -258,10 +210,8 @@ class P1Maxor : Fight.Phase("P1") {
         fun remove() { e.discard(); name?.discard(); click?.discard() }
     }
 
-    /** A pylon: its two stands from the laser start, the crystal on it once placed. */
     private inner class Pylon(val side: Int) {
         var crystal: EndCrystal? = null
-        /** When [crystal] went in. */
         var placedAt = -1
         var top: ArmorStand? = null
         var bottom: ArmorStand? = null
@@ -278,30 +228,23 @@ class P1Maxor : Fight.Phase("P1") {
         fun remove() { clear(); top?.discard(); bottom?.discard(); top = null; bottom = null }
     }
 
-    /** A bot carrying for one side: fetches the crystal, waits at a pylon, goes back up after a hit. */
     private inner class Carrier(val bot: Party.Bot, val side: Int) {
         var holding = false
         var leaveAt = 5 + Random.nextInt(20)
         var pylon = side
-        /** Which top crystal it goes for (its side's, unless covering for you). */
         var fetch = side
     }
 
-    /** When crystals could last go in (the pylons opening, or the respawn at hit + 40). */
     private fun lastOpen() = if (lastHit < 0) OPEN else maxOf(OPEN, lastHit + 40)
 
     private val tops = arrayOfNulls<Top>(2)
     private val pylons = arrayOf(Pylon(0), Pylon(1))
     private val carriers = ArrayList<Carrier>()
     private var lure: Party.Bot? = null
-    /** Crystals each player carries ([perPlayer]). */
     private val carryingBy = perPlayer { 0 }
     private var carrying by carryingBy
-    /** Your hotbar slot the crystal is in (the SkyBlock Menu's). */
     private var crystalSlot by perPlayer { -1 }
-    /** Placement ticks this laser cycle (the "X/2" counter). */
     private val placeTimes = ArrayList<Int>()
-    /** Placements clicked, taken on the next check (pylon to who). */
     private val pending = HashMap<Int, String>()
     private var open = false
     private var chargeAt = -1
@@ -314,25 +257,21 @@ class P1Maxor : Fight.Phase("P1") {
     private var stunLines = 0
     private var tauntAt = -1
     private var killAt = -1
-    /** His health as the bar shows it, and where it stops falling in this stun. */
     private var health = 1f
     private var healthFloor = 1f
     private var healthRate = 0f
-    /** Power-line block changes by tick (true: sea lantern, false: coal). */
     private val lights = HashMap<Int, MutableList<Pair<BlockPos, Boolean>>>()
     private var centreLit = false
     private val TAUNTS_A = listOf(
         "YOUR WEAPONS CAN'T PIERCE THROUGH MY SHIELD!", "YOUR MOBILITY TRICKS DON'T WORK IN MY DOMAIN!",
         "I HOPE YOU LIKE EXPLOSIONS TOO!", "MY MINIONS WILL HAVE TO WIPE THE FLOOR AFTER I'M DONE WITH YOU ALL!",
     )
-    /** The skull-volley taunts: ~11 % of runs, one of them at t 436-447 (534-572 before the update). */
+    // skull-volley taunts: ~11% of runs, one at t 436-447 (pre-update 534-572)
     private val TAUNTS_SKULL = listOf("How about you taste some rapid fire Wither Skulls!", "Time for me to blast you away for good!", "Eat Wither Skulls, scum!")
     private val skullTauntAt = if (Random.nextInt(100) < 11) 436 + Random.nextInt(12) else -1
-    /** Pylons right-clicked, placing once the click reaches the server. */
     private val clicked = HashSet<Int>()
-    /** Maxor's body went on into P2 (his despawn at kill + 80 comes after Storm's first line). */
+    // body handed to P2 (despawn kill+80 is after Storm's first line)
     private var handed = false
-    /** Ticks after the kill that someone was first seen below y 196 (in Storm's arena), or -1. */
     private var belowAt = -1
 
     override fun start() {
@@ -346,8 +285,7 @@ class P1Maxor : Fight.Phase("P1") {
         Sim.boss("Maxor", "WELL! WELL! WELL! LOOK WHO'S HERE!", at = null)
         stripStart(); Blocks.play("p1strip", exclude = COLUMN)
         Party.standAt(listOf(Vec3(71.5, 221.0, 16.5), Vec3(75.5, 221.0, 16.5), Vec3(69.5, 221.0, 18.5), Vec3(77.5, 221.0, 18.5)))
-        // Roles by class: Berserk west crystal, Mage east, Tank lures under the laser; Healer and
-        // Archer wait at the start, and everyone drops to Storm after the kill. Yours is left to you.
+        // roles: Berserk west crystal, Mage east, Tank lures under laser; Healer+Archer wait at start; all drop to Storm after kill. Your class's role left to you.
         val bots = if (P3Sim.bots) Party.bots().filter { it.entity != null } else emptyList()
         fun of(c: DungeonClass) = bots.firstOrNull { it.clazz == c }
         of(DungeonClass.BERSERK)?.let { carriers += Carrier(it, 0) }
@@ -374,11 +312,11 @@ class P1Maxor : Fight.Phase("P1") {
         when (t) {
             5 -> {
                 maxor = BossWither("Maxor", Vec3(73.0, 226.0, 53.0), inv = 200, tagDelay = 17)
-                // His first line's stand comes up with his name stand, gone ~48 after the line.
+                // first line's stand appears w/ name stand, gone ~48 after line
                 maxor.speak("WELL! WELL! WELL! LOOK WHO'S HERE!")
                 for (i in 0..1) tops[i] = Top(i, stands = false)
             }
-            // The first pair's stands: ~23 after the crystals (17-40 measured).
+            // first pair's stands ~23 after crystals (17-40 measured)
             28 -> tops.forEach { it?.labels() }
             42 -> Sim.boss("Maxor", "I'VE BEEN TOLD I COULD HAVE A BIT OF FUN WITH YOU.")
             84 -> Sim.boss("Maxor", "DON'T DISAPPOINT ME, I HAVEN'T HAD A GOOD FIGHT IN A WHILE.")
@@ -395,14 +333,14 @@ class P1Maxor : Fight.Phase("P1") {
         if ((t + 3) % 20 == 0) BossBar.progress(health)
         if (killAt >= 0) { killed(); return }
         bots()
-        // Carriers on the platform: placed one tick after a check.
+        // carriers on platform: placed 1t after a check
         if (open && t % 10 == 1) {
             pending.forEach { (i, by) -> place(i, by) }
             pending.clear()
         }
         if (chargeAt >= 0 && t == chargeAt) Sim.chat("§aThe Energy Laser is charging up!")
         if (check()) column()
-        // Taunt A (an ability: a hit inside it is silent).
+        // taunt A = ability: hit during it silent
         if (t == tauntAt) Sim.boss("Maxor", TAUNTS_A.random())
         if (t == skullTauntAt && !stunned && !inAbility()) Sim.boss("Maxor", TAUNTS_SKULL.random())
         if (stunned && t == enrageAt) {
@@ -412,17 +350,16 @@ class P1Maxor : Fight.Phase("P1") {
             maxor.armour(true)
         }
         if (t == BEACON - 1 && tauntAt < 0) tauntAt = BEACON + 161
-        // Stunned: armour off (health 1000; now and then a 1-tick flicker back to 1), his health falling.
+        // stunned: armour off (health 1000; occasional 1t flicker to 1), bar falling
         if (stunned) {
             maxor.armour(Random.nextInt(25) == 0)
             health = maxOf(healthFloor, health - healthRate)
         }
-        // Moving: from MOVE, chasing the closest player; frozen facing south while stunned; the head on the closest before.
+        // moving from MOVE, chases closest; frozen facing south while stunned; before MOVE head tracks closest
         val target = closest(maxor.pos).add(0.0, 1.0, 0.0)
         if (stunned) maxor.moveTo(maxor.pos, maxor.pos.add(0.0, 0.0, 1.0))
         else if (t >= moveAt) { val d = maxor.pos.distanceTo(target); if (d > 3.0) maxor.step(target, min(0.9, 0.24 + 0.02 * d)) else maxor.moveTo(maxor.pos, target) }
         else maxor.moveTo(maxor.pos, target)
-        // The laser.
         if (check() && charged() && beacon && inBeam()) hit()
     }
 
@@ -440,7 +377,7 @@ class P1Maxor : Fight.Phase("P1") {
         return Sim.spawn(c)
     }
 
-    /** A crystal's name stand: invisible, not a marker (you click them), as Hypixel's (flags 2). */
+    // invisible, not marker (clickable), as Hypixel (flags 2)
     private fun label(at: Vec3, text: String): ArmorStand {
         val s = ArmorStand(EntityTypes.ARMOR_STAND, Sim.level)
         s.isInvisible = true; s.setNoGravity(true); s.isPermanentlyInvulnerable = true; s.isSilent = true
@@ -455,9 +392,6 @@ class P1Maxor : Fight.Phase("P1") {
         s.isCustomNameVisible = text.isNotEmpty()
     }
 
-    // ------------------------------------------------------------------ crystals
-
-    /** A click on a crystal or its stands, or a pylon's: picks up, places, or Hypixel's refusal. */
     fun useCrystal(c: Entity): Boolean {
         val top = tops.firstOrNull { it != null && it.owns(c) }
         if (top != null) {
@@ -481,7 +415,7 @@ class P1Maxor : Fight.Phase("P1") {
         tops[top.side] = null
     }
 
-    /** A right click near a pylon while carrying: placed on the tick it reaches the server, check or not. */
+    // right-click near pylon while carrying: placed on tick it reaches server, check or not
     fun usePylon(at: Vec3): Boolean {
         if (carrying <= 0 || !open || killAt >= 0) return false
         val i = PYLONS.indexOfFirst { Math.hypot(it.x - at.x, it.z - at.z) < 3.5 && Math.abs(it.y - at.y) < 4 }
@@ -492,10 +426,7 @@ class P1Maxor : Fight.Phase("P1") {
         return true
     }
 
-    /**
-     * Hypixel puts the crystal in your SkyBlock Menu slot and selects that slot (0-2 ticks
-     * after the line); the menu comes back once placed.
-     */
+    // Hypixel moves crystal into SkyBlock Menu slot + selects it 0-2t after line; menu returns once placed
     private fun holdCrystal() {
         val p = Sim.player ?: return
         val inv = p.inventory
@@ -514,7 +445,7 @@ class P1Maxor : Fight.Phase("P1") {
         p.inventoryMenu.broadcastChanges()
     }
 
-    /** The carried crystal: a nether star with SkyBlock id MAXOR_ENERGY_CRYSTAL (its name isn't recorded). */
+    // nether star, SkyBlock id MAXOR_ENERGY_CRYSTAL; name not recorded
     private fun crystalItem(): ItemStack {
         val s = ItemStack(Items.NETHER_STAR)
         s.set(DataComponents.CUSTOM_NAME, Component.literal("§bEnergy Crystal").withStyle { it.withItalic(false) })
@@ -530,9 +461,9 @@ class P1Maxor : Fight.Phase("P1") {
         if (by == Sim.me && carrying == 0) giveBackMenu()
         val x = 1 + placeTimes.count { t >= it + 28 }
         placeTimes += t
-        // Green from 2 on ("§a2/2", "§a3/2").
+        // green from 2 ("§a2/2", "§a3/2")
         Sim.everyone { Sim.chat(if (x >= 2) "§a$x/2 Energy Crystals are now active!" else "§c$x§r§a/2 Energy Crystals are now active!") }
-        // The stands' names change on Hypixel's next refresh (3-22 ticks after the line).
+        // stand names change on Hypixel's next refresh (3-22t after line)
         val c = pylon.crystal
         Fight.later(20, "maxor pylon active") { if (Fight.phase === this && pylon.crystal === c && c != null) pylon.active() }
         light(t, i, on = true, centre = !centreLit)
@@ -540,13 +471,7 @@ class P1Maxor : Fight.Phase("P1") {
         if (pylons.all { it.placed } && chargeAt < 0) chargeAt = t + 28
     }
 
-    // ------------------------------------------------------------------ the power lines
-
-    /**
-     * One pylon's power line from [at]: its 19 floor lanterns from the pylon, ~1 a tick, then its half
-     * of the ceiling T from the outer end, then (the cycle's first crystal, or going dark) the centre
-     * and the column toward Maxor (as measured on every placement and every hit + 40).
-     */
+    // 19 floor lanterns from pylon ~1/t, then ceiling T half from outer end, then (cycle's first crystal or going dark) centre + column to Maxor. Measured every placement + hit+40.
     private fun light(at: Int, side: Int, on: Boolean, centre: Boolean) {
         FLOORS[side].forEachIndexed { i, p -> queue(at + i, p, on) }
         CEILINGS[side].forEachIndexed { j, p -> queue(at + 19 + j, p, on) }
@@ -554,13 +479,12 @@ class P1Maxor : Fight.Phase("P1") {
     }
 
     private fun queue(at: Int, p: BlockPos, on: Boolean) {
-        // Due now: a bot's placement runs after this tick's lanterns went, so a queued one would never be read.
+        // due now: bot placement runs after this tick's lanterns drained; queued would be missed
         if (at <= t) lamp(p, on) else { lights.getOrPut(at) { ArrayList() } += p to on }
     }
 
     private fun lamp(p: BlockPos, on: Boolean) = Blocks.set(p, if (on) B.SEA_LANTERN.defaultBlockState() else B.COAL_BLOCK.defaultBlockState())
 
-    /** The beam column on the checks: yellow (one charged), red (armed), black; 222 too from beacon + 120. */
     private fun column() {
         val n = placeTimes.count { t >= it + 28 }
         val state = when {
@@ -571,9 +495,7 @@ class P1Maxor : Fight.Phase("P1") {
         for (y in (if (t >= BEACON + 120) 222 else 223)..224) if (Blocks.get(BlockPos(73, y, 73)) != state) Blocks.set(BlockPos(73, y, 73), state)
     }
 
-    // ------------------------------------------------------------------ the conveyor strip
-
-    /** The strip as it is just before its first shift (the recorded animation starts at that shift). */
+    // conveyor strip state just before first shift (recorded animation starts at that shift)
     private fun stripStart() {
         val blocks = Blocks.extra("anims-p124.json", "p1stripStart")?.getAsJsonArray("blocks") ?: return
         for (e in blocks) {
@@ -584,20 +506,13 @@ class P1Maxor : Fight.Phase("P1") {
         }
     }
 
-    // ------------------------------------------------------------------ bots
-
-    /**
-     * The bots' P1, as real parties play it: the carriers take the crystals at ~50-90 and wait on their
-     * pylon; the lure stands 3-4 south of the beam; after a hit the carriers go back up for the respawn at + 40.
-     * The Healer and the Archer stay where they started until the kill ([drops]).
-     */
+    // as real parties: carriers take crystals ~50-90, wait on pylon; lure 3-4 south of beam; after hit carriers go up for respawn +40. Healer/Archer stay till kill (drops).
     private fun bots() {
         lure?.let { if (t >= 5) walk(it, LURE, 0.7) }
         for (c in carriers) {
             if (c.bot.entity == null) continue
             if (!c.holding) {
-                // Done for this cycle, but a crystal nobody carries (yours to do) still up after 3 s
-                // of open pylons: fetch that one too, so the fight never stalls.
+                // done this cycle, but uncarried crystal (yours) still up 3 s after pylons open: fetch it so fight never stalls
                 if (c.leaveAt == Int.MAX_VALUE && carryingBy.values().all { it == 0 } && open) {
                     val orphan = (0..1).firstOrNull { s -> tops[s] != null && carriers.none { it.side == s } && t >= lastOpen() + 60 }
                     if (orphan != null) { c.fetch = orphan; c.leaveAt = t }
@@ -610,7 +525,7 @@ class P1Maxor : Fight.Phase("P1") {
                     Sim.chat("§a${c.bot.name}§r§a picked up an §r§bEnergy Crystal§r§a!")
                 }
             } else {
-                // Its own pylon, or the other if you took that one (or clicked it and your place waits on ping).
+                // own pylon, else other if you took it (or clicked and placement pending on ping)
                 if (pylons[c.pylon].placed || c.pylon in clicked || (c.pylon in pending && pending[c.pylon] != c.bot.name)) c.pylon = 1 - c.pylon
                 if (walk(c.bot, PYLON_STANDS[c.pylon], 0.7) && open && !pylons[c.pylon].placed && c.pylon !in pending && c.pylon !in clicked) {
                     pending[c.pylon] = c.bot.name
@@ -621,7 +536,6 @@ class P1Maxor : Fight.Phase("P1") {
         }
     }
 
-    /** One step of [b] toward [to] at [speed] a tick (straight, like the P3 bots); true once there. */
     private fun walk(b: Party.Bot, to: Vec3, speed: Double): Boolean {
         val d = to.subtract(b.pos)
         val len = d.length()
@@ -632,15 +546,12 @@ class P1Maxor : Fight.Phase("P1") {
         return len <= speed
     }
 
-    // ------------------------------------------------------------------ hits
-
-    /** A bot left the fight (a player took its class): its crystal back on its stand, the other carrier covers its side. */
     fun botsChanged() {
         val gone = carriers.filter { it.bot.entity == null }
         if (gone.isEmpty()) return
         val had = gone.count { it.holding }
         carriers.removeAll(gone.toSet())
-        // Crystals aren't a side's: whichever stands are empty with nobody carrying for them get one back each.
+        // crystals not per side: each empty stand nobody carries for gets one back
         if (had > 0 && killAt < 0) {
             val botHeld = carriers.filter { it.holding }.map { it.fetch }
             val missing = (0..1).filter { tops[it] == null && !pylons[it].placed && it !in pending && it !in clicked && it !in botHeld }
@@ -649,13 +560,12 @@ class P1Maxor : Fight.Phase("P1") {
         if (lure?.entity == null) lure = null
     }
 
-    /** [p] left the party: a crystal they carried is back on its stand, as if never taken. */
     fun playerLeft(p: net.minecraft.server.level.ServerPlayer) = Sim.asPlayer(p) {
         val had = carrying
         if (had <= 0) return@asPlayer
         carrying = 0
         if (killAt >= 0) return@asPlayer
-        // Only theirs: a side a bot carries isn't missing, and the other players' crystals are theirs.
+        // only theirs: bot-carried side not missing; other players' crystals stay theirs
         val botHeld = carriers.filter { it.holding }.map { it.fetch }
         val missing = (0..1).filter { tops[it] == null && !pylons[it].placed && it !in pending && it !in clicked && it !in botHeld }
         missing.drop(carryingBy.values().sum()).take(had).forEach { tops[it] = Top(it, stands = true) }
@@ -666,21 +576,21 @@ class P1Maxor : Fight.Phase("P1") {
         lastHit = t
         chargeAt = -1
         val at = t
-        // The bar: 0.95 on the first resend after a hit; the second hit leaves ~0.12-0.20.
+        // bar 0.95 on first resend after hit; 2nd hit leaves ~0.12-0.20
         if (hits == 1) { health = 0.95f; healthFloor = 0.30f + Random.nextFloat() * 0.35f; healthRate = 0.004f + Random.nextFloat() * 0.006f }
         else { health = 0.12f + Random.nextFloat() * 0.08f; healthFloor = 0.01f; healthRate = 0.01f }
         carriers.forEach { if (!it.holding) { it.fetch = it.side; it.leaveAt = at + 15 + Random.nextInt(10) } }
         Fight.later(40, "maxor lines dark") { if (Fight.phase === this) { light(t, 0, false, true); light(t, 1, false, false); centreLit = false } }
         Fight.later(40, "maxor crystals") { if (Fight.phase === this) for (i in 0..1) if (tops[i] == null) tops[i] = Top(i, stands = true) }
-        // The cycle's crystals go at + 41; one placed since the hit (on the respawn tick) stays.
+        // cycle's crystals gone +41; one placed since hit (respawn tick) stays
         Fight.later(41, "maxor pylons") {
             if (Fight.phase === this && killAt < 0) pylons.forEach { if (it.placed && it.placedAt <= at) { it.clear(); it.missing() } }
             placeTimes.removeAll { it <= at }
         }
-        // A party kills him 1-9 ticks after the second hit (8-15 solo); the stun line comes 6 after the hit.
+        // party kill 1-9t after 2nd hit (solo 8-15); stun line hit+6
         if (hits >= 2) killAt = t + if (P3Sim.bots) 1 + Random.nextInt(9) else 8 + Random.nextInt(8)
         if (inAbility()) {
-            // Silent: the stun line waits for the ability (62 after taunt A).
+            // silent: stun line waits for ability (taunt A +62)
             val lineAt = tauntAt + 62
             Fight.later(lineAt - t, "maxor late stun") {
                 if (Fight.phase === this || handed) stunLine()
@@ -695,18 +605,17 @@ class P1Maxor : Fight.Phase("P1") {
     private fun stunLine() {
         stunLines++
         Sim.boss("Maxor", if (Random.nextBoolean()) "THAT BEAM! IT HURTS! IT HURTS!!" else "YOU TRICKED ME!")
-        // 82 after the second stun line, if he is still there (he despawns at kill + 80).
+        // stun line 2 +82 if still there (despawn kill+80)
         val at = t
         if (stunLines == 2 || hits >= 2) Fight.later(82, "too young") { if ((Fight.phase === this || handed) && (killAt < 0 || at + 82 < killAt + 80)) Sim.boss("Maxor", "I'M TOO YOUNG TO DIE AGAIN!") }
     }
 
-    /** The hit: armour off, frozen facing south, until the enrage (or the kill on the second). */
     private fun freeze() {
         stunned = true
-        // No ability while stunned: the taunt waits for the enrage.
+        // no ability while stunned: taunt waits for enrage
         if (tauntAt > t) tauntAt = -1
         if (hits >= 2) return
-        // The stun ends on damage: a party mostly bursts it in 6-12; otherwise 30-199; never past 240.
+        // stun ends on damage: party mostly 6-12t; else 30-199; max 240
         enrageAt = t + when {
             P3Sim.bots && Random.nextInt(5) != 0 -> 6 + Random.nextInt(7)
             else -> 100 + Random.nextInt(100)
@@ -719,19 +628,19 @@ class P1Maxor : Fight.Phase("P1") {
             health = 0f
             maxor.armour(false)
             Blocks.set(BlockPos(73, 221, 73), B.BEDROCK.defaultBlockState())
-            // The placed crystals and the pylons' stands go with him; the strip stops.
+            // placed crystals + pylon stands go w/ him; strip stops
             pylons.forEach { it.remove() }
             Blocks.stop("p1strip")
             Sim.forEachPlayer { if (carrying > 0) { carrying = 0; giveBackMenu() } }
         }
-        // His platforms crumble 3 ticks before Storm's line at the soonest (kill + 60 measured; the recorded frames run -24..-6 from it).
+        // platforms crumble >= 3t before Storm line (kill+60 measured; recorded frames -24..-6 from it)
         if (since == STORM_AFTER - 3) Blocks.play("p1end", skip = -24)
         if (since == 59) maxor.dieAnim()
         drops(since)
         if (belowAt < 0 && inStormArena()) belowAt = since
-        // Storm: kill + 62, or 2 ticks after the first player reaches his arena if that is later.
+        // Storm at kill+62, or 2t after first player reaches his arena (below y 196) if later
         if (since >= STORM_AFTER && belowAt >= 0 && since >= belowAt + 2) {
-            // His body despawns at kill + 80, in P2 now.
+            // body despawns kill+80, during P2
             handed = true
             val body = maxor
             Fight.later(80 - since, "maxor despawn") { body.remove() }
@@ -739,11 +648,9 @@ class P1Maxor : Fight.Phase("P1") {
         }
     }
 
-    /** You or a bot below y 196: in Storm's arena. */
     private fun inStormArena(): Boolean =
         Sim.players().any { it.y < 196.0 } || Party.bots().any { it.entity != null && it.pos.y < 196.0 }
 
-    /** After the kill the bots drop to Storm's floor one by one (7, 17, 26, 35 after it), falling ~1.5 a tick. */
     private fun drops(since: Int) {
         if (!P3Sim.bots) return
         val order = listOfNotNull(healer, archer, lure) + carriers.map { it.bot }
@@ -758,35 +665,35 @@ class P1Maxor : Fight.Phase("P1") {
     }
 
     private companion object {
-        /** The pylons open on this check (166 before the boss update); the beacon 40 later (206). */
+        // pylons open this check (pre-update 166); beacon +40 (pre 206)
         const val OPEN = 80
         const val BEACON = OPEN + 40
-        /** His first move (170 before the update). */
+        // first move (pre 170)
         const val MOVE = 84
-        /** The stun line after its hit (at once before the update). */
+        // stun line after hit (pre: immediate)
         const val STUN_LINE = 6
-        /** The kill to Storm's first line (102 before the update). */
+        // kill -> Storm first line (pre 102)
         const val STORM_AFTER = 62
-        /** The bots' drops after the kill, in [drops]' order (the first 4 players' medians). */
+        // bot drops after kill, in drops() order (first 4 players' medians); fall ~1.5/t
         val DROPS = listOf(7, 17, 26, 35)
         val TOPS = listOf(Vec3(64.5, 238.375, 50.5), Vec3(82.5, 238.375, 50.5))
         val PYLONS = listOf(Vec3(52.5, 224.375, 41.5), Vec3(94.5, 224.375, 41.5))
         val BEAM = Vec3(73.5, 226.0, 73.5)
-        /** Where carriers and the lure stand (medians from recorded runs). */
         val TOP_STANDS = listOf(Vec3(63.5, 238.0, 49.5), Vec3(83.5, 238.0, 49.5))
         val PYLON_STANDS = listOf(Vec3(51.8, 224.0, 40.6), Vec3(95.9, 224.0, 40.4))
+        // carrier/lure spots: medians from recorded runs
         val LURE = Vec3(73.6, 225.0, 77.2)
-        /** Where the Healer (from the start) and the Archer (+15 s) wait on Storm's floor. */
+        // Storm floor waits: Healer from start, Archer +15 s
         val STORM_HEALER = Vec3(96.5, 165.0, 41.5)
         val STORM_ARCHER = Vec3(36.5, 170.0, 90.5)
-        /** The beacon and its glass: driven here, not by the recorded strip. */
+        // beacon + glass: driven here, not by recorded strip
         val COLUMN = (221..224).map { BlockPos(73, it, 73) }.toSet()
-        /** The floor power lines (coal / sea lantern, y221), pylon end first: 19 each. */
+        // floor power lines (coal/sea lantern, y221), pylon end first, 19 each
         val FLOORS = listOf(
             (56..64).map { BlockPos(it, 221, 41) } + (42..51).map { BlockPos(64, 221, it) },
             (45..48).map { BlockPos(94, 221, it) } + (93 downTo 82).map { BlockPos(it, 221, 48) } + (49..51).map { BlockPos(82, 221, it) },
         )
-        /** The ceiling T's halves (y236 z64), outer end first, then the centre and the column toward Maxor. */
+        // ceiling T halves (y236 z64) outer end first; then CENTRE + column toward Maxor
         val CEILINGS = listOf((68..72).map { BlockPos(it, 236, 64) }, (78 downTo 74).map { BlockPos(it, 236, 64) })
         val CENTRE = listOf(BlockPos(73, 236, 64)) + (65..69).map { BlockPos(73, 236, it) }
     }

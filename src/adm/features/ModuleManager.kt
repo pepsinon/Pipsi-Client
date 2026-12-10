@@ -28,27 +28,12 @@ import net.minecraft.resources.Identifier
 import net.minecraft.resources.Identifier.fromNamespaceAndPath
 import java.io.File
 
-/**
- * # Module Manager
- *
- * This object stores all [Modules][Module] and provides functionality to [HUDs][Module.HUD]
- */
 object ModuleManager {
 
-    /**
-     * Map containing all modules in ADM,
-     * where the key is the modules name in lowercase.
-     */
     val modules: HashMap<String, Module> = linkedMapOf()
 
-    /**
-     * Map containing all modules under their category.
-     */
     val modulesByCategory: HashMap<Category, ArrayList<Module>> = hashMapOf()
 
-    /**
-     * List of all configurations handled by ADM.
-     */
     val configs: ArrayList<ModuleConfig> = arrayListOf()
 
     val keybindSettingsCache: ArrayList<KeybindSetting> = arrayListOf()
@@ -61,28 +46,21 @@ object ModuleManager {
     private val HUD_LAYER: Identifier = fromNamespaceAndPath(AdmMod.MOD_ID, "adm_hud")
 
     init {
-        // Pepsi Client: only the modules this build keeps are registered. The other module
-        // classes stay in the source (referenced elsewhere), but are not in the GUI or config.
         registerModules(config = ModuleConfig(file = File(AdmMod.configFile, "adm-config.json")),
-            // dungeon
             PuzzleSolvers, BlessingDisplay, LeapMenu, SecretClicked, Mimic,
-            DoorHighlight, TerracottaTimer, LividSolver, BloodCamp,
-            SpiritBear, DungeonWaypoints, BetterPartyFinder, Croesus, MageBeam,
-            DungeonMap, ClassColors, Highlight, ClassAbilities,
+            DoorHighlight, BloodCamp, TerracottaTimer, LividSolver,
+            InvincibilityTimer, M4, StormLastBreath, DungeonWaypoints, BetterPartyFinder, Croesus, MageBeam,
+            DungeonMap, ClassColors, AbilityKeybind,
 
-            // boss
-            MelodyMessage,
+            MelodyMessage, WitherDragons,
 
-            // render
-            ClickGUIModule, Camera, Etherwarp, PlayerSize, BossBarHider,
-            Crosshair, HudScale, HudTheme,
+            ClickGUIModule, Camera, Etherwarp, PlayerSize,
+            PlayerDisplay, Highlight, GyroWand,
 
-            //skyblock
-            ChatCommands, SpringBoots,
+            ChatCommands, Ragnarock, SpringBoots, MenuKeybinds,
             CommandKeybinds, SlotBinds, Splits, PetDisplay,
         )
 
-        // hashmap, but would need to keep track when setting values change
         on<InputEvent> {
             for (setting in keybindSettingsCache) {
                 if (setting.boundKey != InputConstants.UNKNOWN && setting.boundKey == key) setting.onPress?.invoke()
@@ -92,12 +70,6 @@ object ModuleManager {
         HudElementRegistry.attachElementBefore(VanillaHudElements.SLEEP, HUD_LAYER, ModuleManager::render)
     }
 
-    /**
-     * Registers modules to the [ModuleManager] and initializes them.
-     *
-     * @param config the config the [Module] is saved to,
-     * it is recommended that each unique mod that uses this has its own config
-     */
     fun registerModules(config: ModuleConfig, vararg modules: Module) {
         for (module in modules) {
             if (module.isDevModule && !FabricLoader.getInstance().isDevelopmentEnvironment) continue
@@ -124,18 +96,12 @@ object ModuleManager {
         config.load()
     }
 
-    /**
-     * Loads all [configs] from disk, into the respective modules.
-     */
     fun loadConfigurations() {
         for (config in configs) {
             config.load()
         }
     }
 
-    /**
-     * Saves all [configs] to disk, from the respective modules.
-     */
     fun saveConfigurations() {
         for (config in configs) {
             config.save()
@@ -151,10 +117,23 @@ object ModuleManager {
         renderForCache(guiGraphics, tickCounter)
     }
 
+    fun renderForCache(guiGraphics: GuiGraphicsExtractor, tickCounter: DeltaTracker, staticPass: Boolean) {
+        if (mc.level == null || mc.player == null || mc.gui.screen() == HudManager) return
+
+        HudLayer.renderFiltered(guiGraphics, example = false, mouseX = -1, mouseY = -1, staticPass = staticPass)
+    }
+
+    fun renderForCache(guiGraphics: GuiGraphicsExtractor, tickCounter: DeltaTracker, tier: Int) {
+        if (mc.level == null || mc.player == null || mc.gui.screen() == HudManager) return
+
+        HudLayer.renderFiltered(guiGraphics, example = false, mouseX = -1, mouseY = -1, tier = tier)
+    }
+
     fun renderForCache(guiGraphics: GuiGraphicsExtractor, tickCounter: DeltaTracker) {
         if (mc.level == null || mc.player == null || mc.gui.screen() == HudManager) return
 
         com.engineerclient.hud.EngineerHudCache.drawOverlays(guiGraphics)
         HudLayer.render(guiGraphics, example = false, mouseX = -1, mouseY = -1)
+        com.engineerclient.hud.EngineerHudCache.renderLiveMapPlayers(guiGraphics)
     }
 }

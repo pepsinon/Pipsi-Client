@@ -11,20 +11,20 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/**
- * Sodium setting a frame's terrain up (SodiumWorldRenderer.setupTerrain's first call into its section manager, with the
- * camera's position): Chunk Culling ({@link ChunkCulling}) works out which chunk columns it keeps. When they changed, the
- * render lists are made again this frame (finalizeRenderLists, later in the same setup, reads the flag), as Sodium does
- * itself when the camera moved.
- */
+// at SodiumWorldRenderer.setupTerrain first section-manager call (camera pos): ChunkCulling picks kept columns; changed ->
+// render lists rebuilt this frame (flag read by finalizeRenderLists later in setup), as Sodium does on camera move
 @Pseudo
 @Mixin(targets = "net.caffeinemc.mods.sodium.client.render.chunk.RenderSectionManager", remap = false)
 public class ChunkCullingFrameMixin {
+    @Shadow(remap = false) private boolean needsGraphUpdate;
     @Shadow(remap = false) private boolean needsRenderListUpdate;
 
     @Inject(method = "prepareFrame", at = @At("HEAD"), remap = false, require = 0)
     private void ec$chunkCulling(Vector3dc cameraPosition, CallbackInfo ci) {
-        if (ChunkCulling.frame(cameraPosition.x(), cameraPosition.y(), cameraPosition.z())) this.needsRenderListUpdate = true;
+        if (ChunkCulling.frame(cameraPosition.x(), cameraPosition.y(), cameraPosition.z())) {
+            this.needsGraphUpdate = true;
+            this.needsRenderListUpdate = true;
+        }
     }
 
     @Inject(method = "isBoxVisible", at = @At("HEAD"), cancellable = true, remap = false, require = 0)

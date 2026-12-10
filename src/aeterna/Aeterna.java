@@ -63,7 +63,7 @@ public final class Aeterna {
    public static int menuCursorMode = MENU_CURSOR_NORMAL;
    public static int entityInterpolationSteps = 3;
 
-   public static void initFromPepsi() {
+   public static void initFromEngineerClient() {
       if (initialized) {
          return;
       }
@@ -142,6 +142,24 @@ public final class Aeterna {
                            }
                         )
                   )
+                  .then(
+                     ClientCommands.literal("prof")
+                        .executes(c -> io.github.aeterna.prof.AeternaProfiler.status(c.getSource()))
+                        .then(
+                           ClientCommands.literal("start")
+                              .executes(c -> io.github.aeterna.prof.AeternaProfiler.start(c.getSource(), 30))
+                              .then(
+                                 ClientCommands.argument("seconds", com.mojang.brigadier.arguments.IntegerArgumentType.integer(0, 300))
+                                    .executes(c -> io.github.aeterna.prof.AeternaProfiler.start(
+                                       c.getSource(),
+                                       com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(c, "seconds")
+                                    ))
+                              )
+                        )
+                        .then(ClientCommands.literal("stop").executes(c -> io.github.aeterna.prof.AeternaProfiler.stop(c.getSource())))
+                        .then(ClientCommands.literal("status").executes(c -> io.github.aeterna.prof.AeternaProfiler.status(c.getSource())))
+                        .then(ClientCommands.literal("dump").executes(c -> io.github.aeterna.prof.AeternaProfiler.dump(c.getSource())))
+                  )
                   .then(ClientCommands.literal("verify").executes(c -> {
                      StateVerifier.active = !StateVerifier.active;
                      StateVerifier.reset();
@@ -157,10 +175,19 @@ public final class Aeterna {
          );
    }
 
-   /**
-    * Clears all world-, entity-, GUI-, and GPU-resident caches on disconnect, server/world swap,
-    * resource-pack reload, or mod toggle-off so stale residents never leak across levels.
-    */
+   // called on world swap (handleLogin/handleRespawn): clears world-resident state while keeping VRAM pools,
+   // rigid/item mesh caches, HUD TextureTargets, and text/GUI glyph caches warm across warps.
+   public static void onWorldSwap() {
+      RenderStateCache.invalidateAll();
+      GpuRegionBatchManager.clearAll();
+      RigidGpuBatchManager.onWorldSwap();
+      HologramGpuBatchManager.clearAll();
+      ItemGpuBatchManager.onWorldSwap();
+      RetainedHudCache.invalidateAll();
+      SpatialVisibilityCache.reset();
+   }
+
+   // called on disconnect, RP reload, toggle-off; must clear every world/entity/GUI/GPU cache -> no stale resident across levels
    public static void clearAllCaches() {
       RenderStateCache.invalidateAll();
       TextLayoutCache.clear();
@@ -171,6 +198,7 @@ public final class Aeterna {
       ItemGpuBatchManager.clearAll();
       GuiItemCache.clear();
       GuiTextCache.clear();
+      io.github.aeterna.gui.ObfuscatedGlyphs.clear();
       RetainedHudCache.destroy();
       SpatialVisibilityCache.reset();
    }
@@ -182,6 +210,7 @@ public final class Aeterna {
       } else {
          io.github.aeterna.latency.VirtualGuiCursor.forceReleaseIfDeferred();
          clearAllCaches();
+         GpuRetainedPool.closeAll();
       }
    }
 
@@ -335,7 +364,7 @@ public final class Aeterna {
    }
 
    public static void save() {
-      // Settings are persisted by Pepsi's Aeterna module; no separate properties file is written.
+      // persisted by EngineerClient Aeterna module; no own props file
       notifySettingsChanged();
    }
 }

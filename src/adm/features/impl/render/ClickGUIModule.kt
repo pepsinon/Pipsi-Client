@@ -12,7 +12,6 @@ import com.adm.features.Module
 import com.adm.features.impl.dungeon.map.DungeonMap
 import com.adm.utils.*
 import com.adm.utils.skyblock.LocationUtils
-import com.engineerclient.gui.GuiTheme
 
 @AlwaysActive
 object ClickGUIModule : Module(
@@ -24,15 +23,11 @@ object ClickGUIModule : Module(
     val timerPrefixes by BooleanSetting("Timer Prefixes", true, desc = "Labels like \"Rag:\" in front of timers; off hides them all, on leaves each timer's own toggle.")
     val clickGuiScale by NumberSetting("Click GUI Size", 2f, 1.0..4.0, 0.25, desc = "GUI scale the Click GUI is drawn at, whatever the video setting says.")
     val enableNotification by BooleanSetting("Chat notifications", true, desc = "Sends a message when you toggle a module with a keybind")
-    val clickGUIColor by ColorSetting("Color", Color(45, 126, 255), desc = "The color of the Click GUI.")
-    val guiTheme by SelectorSetting(
-        "GUI Theme",
-        GuiTheme.PURPLE,
-        desc = "The color scheme of the Click GUI.",
-    )
+    val clickGUIColor by ColorSetting("Color", Color(50, 150, 220), desc = "The color of the Click GUI.")
     private val action by ActionSetting("Open HUD Editor", desc = "Opens the HUD editor when clicked.") { mc.setScreenAndShow(HudManager) }
 
     val hypixelApiUrl by StringSetting("API url", "https://hypixel.odtheking.com/", 128, "The Hypixel API server to connect to.", placeholder = "https://hypixel.odtheking.com/").hide()
+    val pvTiming by BooleanSetting("PV timing log", false, desc = "Logs profile viewer load times.").hide()
     val webSocketUrl by StringSetting("Socket URL", "wss://ws.odtheking.com/", 128, "The Websocket server to connect to.", placeholder = "wss://ws.odtheking.com/").hide()
 
     val devMessage by BooleanSetting("Developer Message", false, desc = "Sends development related messages to the chat.")

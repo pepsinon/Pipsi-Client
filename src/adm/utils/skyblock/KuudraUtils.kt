@@ -21,7 +21,7 @@ object KuudraUtils {
 
     inline val inKuudra get() = LocationUtils.isCurrentArea(Island.Kuudra)
 
-    /** Player name to the time their Fresh Tools started; entries stay for the whole run. */
+    // name -> Fresh Tools start ms; kept whole run.
     val freshers = LinkedHashMap<String, Long>()
     val giantZombies = ArrayList<Giant>()
     val buildingPiles = ArrayList<ArmorStand>()
@@ -82,7 +82,7 @@ object KuudraUtils {
                 else -> if (message.startsWith("Party > ") && message.endsWith(": FRESH"))
                     partyFresh.find(message)?.let { freshers[it.groupValues[2]] = System.currentTimeMillis() }
             }
-            // Stands are read as they're named; what they say counts per phase, so read them all again at a new one.
+            // Stands read when named; text counts per phase -> reread all on phase change.
             if (phase != was && Live.active) Live.readStands()
         }
 
@@ -115,8 +115,7 @@ object KuudraUtils {
         }
     }
 
-    // Supplies appear and vanish with their giant, and piles, build progress and received supplies are stands' names,
-    // so they follow entity events instead of the scan.
+    // Supplies spawn/vanish w/ their giant; piles, build progress, received supplies are stand names -> entity events, not scan.
     private object Live {
         var active = false
             private set

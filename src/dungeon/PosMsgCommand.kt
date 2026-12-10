@@ -15,22 +15,28 @@ import net.fabricmc.fabric.api.client.command.v2.ClientCommands.argument
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource
 
-/** Odin's /posmsg: add at, add in, add atself, remove, clear, list, colors; on its own it opens the manager. */
+// mirrors Odin's /posmsg: add at|in|atself, remove, clear, list, colors; bare -> manager
 object PosMsgCommand {
     private typealias Ctx = CommandContext<FabricClientCommandSource>
     private typealias Node = ArgumentBuilder<FabricClientCommandSource, *>
 
+    private val cachedNodes by lazy {
+        val posmsg = tree("posmsg").build()
+        buildList(EngineerClient.COMMANDS.size + 1) {
+            add(posmsg)
+            for (name in EngineerClient.COMMANDS) add(literal(name).then(posmsg).build())
+        }
+    }
+
     fun install() {
         ClientCommandRegistrationCallback.EVENT.register { dispatcher, _ ->
-            dispatcher.register(tree("posmsg"))
-            for (name in EngineerClient.COMMANDS) dispatcher.register(literal(name).then(tree("posmsg")))
+            for (node in cachedNodes) dispatcher.root.addChild(node)
         }
     }
 
     private fun d(name: String) = argument(name, DoubleArgumentType.doubleArg())
     private fun d(ctx: Ctx, name: String) = DoubleArgumentType.getDouble(ctx, name)
 
-    /** delay [distance] color message..., then [add]. */
     private fun tail(withDistance: Boolean, add: (Ctx, Long, Double?, String, String) -> Unit): Node {
         val message = argument("message", StringArgumentType.greedyString()).executes { ctx ->
             add(ctx, LongArgumentType.getLong(ctx, "delay"), if (withDistance) d(ctx, "distance") else null,

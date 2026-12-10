@@ -46,31 +46,11 @@ import java.util.Locale
 import java.util.Optional
 import java.util.UUID
 
-/**
- * The Boss Recorder's packet log: the server's own packets about the boss fights, each stamped with
- * the server tick it arrived on, as `net` entries.
- *
- * A recording of the client's view (once a client tick) shows mobs slid over 3 ticks toward where
- * the server put them, chat and blocks a tick late, and other players only as they are drawn. That
- * is enough for the fights' scripts but not for bosses' health and who hit them, a boss skipping
- * one move, who he targets and how soon he switches, projectiles' aim, or exact spawn and death
- * ticks. Those need the packets themselves, which this keeps:
- *
- *  - always: every boss wither's movement, head, spawn, removal, health data and damage, the boss
- *    bar, and the server's clock (`time`, its game time every second);
- *  - in focus (in the boss, and from the blood door opening until the Watcher is done): every
- *    entity's movement, spawns with their velocity and owner, removals, deaths, damage, hurt and
- *    swing animations, synced data (health, names, flags), passengers; explosions, sounds, block
- *    changes, your own health, and each ping the server tick count comes from.
- *
- * [tap] runs on the network thread for every packet, ahead of any mod that could cancel it. It
- * reads the tick count there and hands the rest to the game thread, where the entity a relative
- * move is for can be looked up; that task is queued before the game's own handling of the packet,
- * so the entity is still where the previous packet put it.
- */
+// Boss Recorder packet log: server packets as `net` entries stamped w/ server tick n. Client-tick view lags mobs 3t (interp), chat/blocks 1t -> too coarse for boss hp/hitters, skipped moves, targeting, projectile aim, exact spawn/death ticks.
+// Always: boss withers' move/head/spawn/remove/data/damage, boss bar, server `time` (gameTime each second). Focus (in boss, or blood door open until Watcher done): all entities' move/spawn(+vel, owner)/remove/death/damage/hurt/swing/data/passengers, explosions, sounds, block changes, own health, pings.
+// tap: called by ConnectionTapMixin on network thread for every packet, before any mod can cancel. Reads tick there; game-thread task queued before vanilla handling -> entity still at previous packet's position.
 object BossLog {
 
-    /** Called by ConnectionTapMixin with every packet the server sends, on the network thread. */
     fun tap(packet: Packet<*>, s: BossRecording) {
         val tasks = ArrayList<(BossRecording) -> Unit>(1)
         collect(packet, s, tasks)
@@ -81,10 +61,7 @@ object BossLog {
     }
 
     private fun collect(p: Packet<*>, s: BossRecording, out: MutableList<(BossRecording) -> Unit>, inBundle: Boolean = false) {
-        // Server ticks are counted here, as Odin counts them (one a top-level ping with a non-zero
-        // id), so a packet's tick is exactly the pings that came before it on the wire. Pings inside a
-        // bundle are not ticks: Hypixel's anticheat sends a pair around every change to your own
-        // entity flags, which counted ran `n` 9-18% ahead of the server.
+        // Tick = top-level ping w/ non-zero id (as Odin). Pings in bundles aren't ticks: Hypixel anticheat sends a pair around each own entity-flag change; counting them ran n 9-18% fast.
         if (p is ClientboundPingPacket && p.id != 0 && !inBundle) s.serverTicks++
         val n = s.serverTicks
         val focus = s.focus
@@ -109,7 +86,7 @@ object BossLog {
                     when {
                         !pos -> r.net(n, "\"m\",$id,null,null,null,$rot,$g")
                         e != null -> { val v = p.positionDelta.decode(e.positionCodec).endPosition(); r.net(n, "\"m\",$id,${b(v.x)},${b(v.y)},${b(v.z)},$rot,$g") }
-                        // Not in the world yet (added by a packet still queued): the raw delta, in 1/4096 blocks.
+                        // Not in world yet (add packet still queued): raw delta, 1/4096 blocks.
                         else -> r.net(n, "\"md\",$id,$dx,$dy,$dz,$rot,$g")
                     }
                 }
@@ -125,7 +102,7 @@ object BossLog {
                     r.net(n, "\"tp\",$id,${pmr(abs)},$g$flag")
                 }
             }
-            // 26.3 sync packets carry no motion (pmr never wrote it anyway).
+            // 26.3 sync packets carry no motion (pmr never wrote it).
             is ClientboundEntityPositionSyncPacket -> if (watched(p.id())) add("\"sy\",${p.id()},${pmr(PositionMoveRotation(p.position().endPosition(), Vec3.ZERO, p.yRot(), p.xRot()))},${if (p.onGround()) 1 else 0}")
             is ClientboundRotateHeadPacket -> {
                 val id = (p as RotateHeadPacketAccessor).ec_getEntityId()
@@ -140,8 +117,7 @@ object BossLog {
                 val entry = "\"a\",${p.id},${js(BuiltInRegistries.ENTITY_TYPE.getKey(p.type).toString())},${b(p.x)},${b(p.y)},${b(p.z)}," +
                     "${v(m.x)},${v(m.y)},${v(m.z)},${a(p.yRot)},${a(p.xRot)},${a(p.yHeadRot)},${p.data}"
                 if (p.type != EntityTypes.PLAYER) { add(entry); return }
-                // Players (and Hypixel's player-shaped NPCs): their name, from the tab list the server
-                // fills before it adds them.
+                // Players + Hypixel player-shaped NPCs: name from tab list (server fills it before add).
                 val uuid = p.uuid
                 out += { r -> r.net(n, entry + "," + js(DevgineerClient.mc.connection?.getPlayerInfo(uuid)?.profile?.name ?: "")) }
             }
@@ -159,8 +135,7 @@ object BossLog {
                 add("\"dmg\",${p.entityId()},${js(p.sourceType().registeredName)},${p.sourceCauseId()},${p.sourceDirectId()}$at")
             }
             is ClientboundHurtAnimationPacket -> if (watched(p.id())) add("\"hurt\",${p.id()},${a(p.yaw())}")
-            // 26.3 moved swings to their own packet and renumbered the rest; logged with 26.2's
-            // action numbers (0/3 swing main/off hand, 2 wake up, 4/5 crit/magic crit).
+            // 26.3 split swings into own packet + renumbered; logged in 26.2 numbering (0/3 swing main/off, 2 wake, 4/5 crit/magic crit).
             is ClientboundAnimatePacket -> if (watched(p.id)) add("\"an\",${p.id},${p.action + if (p.action == ClientboundAnimatePacket.WAKE_UP) 2 else 3}")
             is ClientboundSwingAnimationPacket -> if (watched(p.entityId())) add("\"an\",${p.entityId()},${if (p.hand() == InteractionHand.MAIN_HAND) 0 else 3}")
             is ClientboundSetEntityDataPacket -> if (watched(p.id())) {
@@ -200,7 +175,7 @@ object BossLog {
         }
     }
 
-    /** A synced data value worth keeping: numbers, flags and names (health lives in these), not items or poses. */
+    // Keep numbers/flags/names (health lives here); skip items/poses.
     private fun dataValue(v: Any?): String? = when (v) {
         is Boolean -> v.toString()
         is Byte, is Short, is Int, is Long -> v.toString()
@@ -216,7 +191,7 @@ object BossLog {
 
     private fun pmr(p: PositionMoveRotation) = "${b(p.position().x)},${b(p.position().y)},${b(p.position().z)},${a(p.yRot())},${a(p.xRot())}"
 
-    /** A move's whole delta in 1/4096 blocks (26.3 can send it as steps, each from the one before). */
+    // Whole delta in 1/4096 blocks; 26.3 may send steps, each relative to previous.
     private fun delta(d: VecDelta): Triple<Long, Long, Long> = when (d) {
         is VecDelta.Linear -> Triple(d.xa.toLong(), d.ya.toLong(), d.za.toLong())
         is VecDelta.Stepped -> Triple(d.steps.sumOf { it.xa.toLong() }, d.steps.sumOf { it.ya.toLong() }, d.steps.sumOf { it.za.toLong() })

@@ -7,22 +7,12 @@ import java.nio.file.Files
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
-/**
- * `/pepsi memreport`: who holds LWJGL's native memory - Minecraft's MemoryUtil, backed here by LWJGL's
- * jemalloc, which rendering, fonts, textures and LWJGL's bundled C libraries (NanoVG, stb) all use.
- * Every allocation still live, grouped by the code that made it, largest total first, written to
- * `logs/pepsi/memreport-<stamp>.txt`; the top few are said in chat.
- *
- * LWJGL only records allocations when the game was started with
- * `-Dorg.lwjgl.util.DebugAllocator=true` (add `-Dorg.lwjgl.util.DebugAllocator.internal=true` to
- * include LWJGL's own and its C libraries'). That records a stack trace per allocation and costs
- * frame time, so it is for a diagnostic session only.
- */
+// /adm memreport: live LWJGL MemoryUtil (jemalloc) allocs by call site -> logs/engineerclient/memreport-*.txt. Needs
+// -Dorg.lwjgl.util.DebugAllocator=true (+ .internal=true for LWJGL's C libs); stack per alloc, costs frame time: diagnostics only
 object MemReport {
 
     private const val FRAMES = 14
 
-    /** Writes the report off the game thread; [say] gets the result lines. */
     fun write(say: (String) -> Unit) {
         if (!Configuration.DEBUG_MEMORY_ALLOCATOR.get(false)) {
             say("§cnot tracking native memory: start the game with §f-Dorg.lwjgl.util.DebugAllocator=true§c (and §f-Dorg.lwjgl.util.DebugAllocator.internal=true§c)")
@@ -55,7 +45,7 @@ object MemReport {
                 for ((stack, a) in ranked) {
                     out.append("${mb(a[0])} in ${a[1]} allocations\n").append(stack).append("\n\n")
                 }
-                val dir = EngineerClient.mc.gameDirectory.toPath().resolve("logs").resolve("pepsi")
+                val dir = EngineerClient.mc.gameDirectory.toPath().resolve("logs").resolve("engineerclient")
                 Files.createDirectories(dir)
                 val file = dir.resolve("memreport-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")) + ".txt")
                 Files.writeString(file, out)

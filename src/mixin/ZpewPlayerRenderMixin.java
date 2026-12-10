@@ -12,7 +12,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** Legit Zpew: your own model is drawn where the camera is. */
+// Legit Zpew: own model drawn at camera
 @Mixin(EntityRenderer.class)
 public abstract class ZpewPlayerRenderMixin {
 

@@ -14,20 +14,12 @@ import net.minecraft.world.phys.AABB
 import net.minecraft.world.phys.Vec3
 import java.util.Locale
 
-/**
- * Storm's crush hitbox (Sub Splits' Show Crush Info): from his lightning on, at every 20-tick
- * crush check with Storm within 5 blocks of a pillar, where the check had him - the hitbox worked
- * out from the recorded runs ([StormCrush]) - for a few seconds: green if it fitted (inside that
- * pillar's square, head up into the pillar), red if not, and by how much. His position is the last
- * one the server sent: what his wither is drawn at trails it by the three ticks the game takes to
- * slide him there.
- */
+// Sub Splits > Show Crush Info: from Storm's lightning, at each 20t crush check with Storm within RANGE of a pillar, his hitbox as the check had it
+// (hitbox from recorded runs, StormCrush) for a few s: green fit (in pillar square, head up into pillar) else red, + margin.
+// pos = last server-sent (positionCodec.base); drawn wither trails it by the 3t the game takes to slide him
 class StormCrushView {
 
-    /** Storm's arena: the boss rooms stack up, and his floor is the one between y 150 and 215. */
-    private val arena = AABB(0.0, 150.0, 0.0, 140.0, 215.0, 145.0)
-
-    /** When each pillar last stepped down (server ticks). */
+    // server tick each pillar last stepped down
     private val lastStep = HashMap<StormCrush.Pillar, Int>()
 
     private class Snapshot(val box: AABB, val verdict: StormCrush.Verdict, val bottom: Int?, val armed: Boolean, val at: Long)
@@ -35,31 +27,19 @@ class StormCrushView {
 
     fun reset() { lastStep.clear(); snapshots.clear() }
 
-    fun inArena(): Boolean = mc.player?.let { arena.contains(it.position()) } == true
+    fun inArena(): Boolean = mc.player?.let { ARENA.contains(it.position()) } == true
 
     fun onStep(pillar: StormCrush.Pillar, tick: Int) { lastStep[pillar] = tick }
 
-    /**
-     * A crush check on server tick [now]: Storm against the pillar he is nearest, if within
-     * [RANGE] of its zone. Returns the verdict and whether that pillar was lowered, or null.
-     */
+    // now = server tick; -> verdict + whether pillar was lowered (armed), or null
     fun check(now: Int): Pair<StormCrush.Verdict, Boolean>? {
-        val level = mc.level ?: return null
-        val storm = level.entitiesForRendering().filterIsInstance<WitherBoss>()
-            .filter { it.isAlive && arena.contains(it.position()) && com.engineerclient.misc.Witherborn.isBoss(it) }
-            .minByOrNull { it.distanceToSqr(70.0, 180.0, 53.0) } ?: return null
-        val at = storm.positionCodec.base.takeIf { it != Vec3.ZERO } ?: storm.position()
-        val pillar = StormCrush.nearest(at.x, at.z)
-        if (StormCrush.distance(pillar, at.x, at.z) > RANGE) return null
-        val bottom = bottomOf(level, pillar)
-        val verdict = StormCrush.judge(pillar, at.x, at.y, at.z, bottom)
-        val armed = StormCrush.armed(lastStep[pillar], now)
-        val box = AABB(at.x, at.y, at.z, at.x + 1, at.y + StormCrush.HEAD, at.z + 1)
-        snapshots += Snapshot(box, verdict, bottom, armed, System.currentTimeMillis())
-        return verdict to armed
+        val r = read() ?: return null
+        val armed = StormCrush.armed(lastStep[r.verdict.pillar], now)
+        val box = AABB(r.at.x, r.at.y, r.at.z, r.at.x + 1, r.at.y + StormCrush.HEAD, r.at.z + 1)
+        snapshots += Snapshot(box, r.verdict, r.bottom, armed, System.currentTimeMillis())
+        return r.verdict to armed
     }
 
-    /** Draws the checks of the last [seconds], each fading out over its last second. */
     fun RenderExtractEvent.render(seconds: Int, margins: Boolean, outline: Boolean, insideColor: Color, outsideColor: Color) {
         if (snapshots.isEmpty()) return
         val now = System.currentTimeMillis()
@@ -81,16 +61,6 @@ class StormCrushView {
         }
     }
 
-    /** The pillar's lowest block: down its piston column from the top until the first air. */
-    private fun bottomOf(level: ClientLevel, p: StormCrush.Pillar): Int? {
-        val pos = BlockPos.MutableBlockPos(p.columnX, StormCrush.TOP, p.columnZ)
-        if (level.getBlockState(pos).isAir) return null
-        var y = StormCrush.TOP
-        while (y > StormCrush.FLOOR && !level.getBlockState(pos.setY(y - 1)).isAir) y--
-        return y
-    }
-
-    /** "0.42 in · head +1.20", with the pillar's colour, and "(not lowered)" if it wouldn't crush. */
     private fun label(s: Snapshot): String {
         val v = s.verdict
         val side = (if (v.inset >= 0) "§a" else "§c") + fmt(kotlin.math.abs(v.inset)) + if (v.inset >= 0) " in" else " out"
@@ -100,8 +70,34 @@ class StormCrushView {
 
     private fun fmt(d: Double) = String.format(Locale.ROOT, "%.2f", d)
 
+    class Reading(val verdict: StormCrush.Verdict, val bottom: Int?, val at: Vec3)
+
     companion object {
-        /** Only checks with Storm this close to a pillar's crush zone are drawn. */
         const val RANGE = 5.0
+
+        // boss rooms stack vertically; Storm's floor y 150-215
+        private val ARENA = AABB(0.0, 150.0, 0.0, 140.0, 215.0, 145.0)
+
+        // Storm as the crush check sees him, when within RANGE of a pillar; also Tick Timers' Storm Stuck
+        fun read(): Reading? {
+            val level = mc.level ?: return null
+            val storm = level.entitiesForRendering().filterIsInstance<WitherBoss>()
+                .filter { it.isAlive && ARENA.contains(it.position()) && com.engineerclient.misc.Witherborn.isBoss(it) }
+                .minByOrNull { it.distanceToSqr(70.0, 180.0, 53.0) } ?: return null
+            val at = storm.positionCodec.base.takeIf { it != Vec3.ZERO } ?: storm.position()
+            val pillar = StormCrush.nearest(at.x, at.z)
+            if (StormCrush.distance(pillar, at.x, at.z) > RANGE) return null
+            val bottom = bottomOf(level, pillar)
+            return Reading(StormCrush.judge(pillar, at.x, at.y, at.z, bottom), bottom, at)
+        }
+
+        // pillar's lowest block: down piston column from top to first air
+        private fun bottomOf(level: ClientLevel, p: StormCrush.Pillar): Int? {
+            val pos = BlockPos.MutableBlockPos(p.columnX, StormCrush.TOP, p.columnZ)
+            if (level.getBlockState(pos).isAir) return null
+            var y = StormCrush.TOP
+            while (y > StormCrush.FLOOR && !level.getBlockState(pos.setY(y - 1)).isAir) y--
+            return y
+        }
     }
 }

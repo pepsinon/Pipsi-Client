@@ -87,13 +87,11 @@ object ActionBarListener {
     private var skipNextSecrets = false
     private var lastSecretsMax: Int? = null
 
-    /** The bar's own text for [stat] (with its colour codes), as last seen. */
     fun text(stat: Stat): String? = texts[stat.ordinal]
 
-    /** Whether [stat] was on the action bar within the last few seconds. */
     fun shown(stat: Stat): Boolean = texts[stat.ordinal] != null && System.currentTimeMillis() - seenAt[stat.ordinal] < SHOWN_MS
 
-    /** The room's "found/total Secrets"; Secret Counter hands it over here before taking it off the action bar. */
+    // Room "found/total Secrets"; Secret Counter hands it here before stripping it from bar.
     fun secrets(message: String) {
         if (message.indexOf(" Secrets") < 0) return
         val (found, max) = SECRETS_REGEX.find(message)?.destructured ?: return
@@ -112,7 +110,7 @@ object ActionBarListener {
         SecretsUpdateEvent(room, updated).postAndCatch()
     }
 
-    /** [bar] with every piece whose stat bit is set in [hidden] cut out; only for the bar last parsed. */
+    // Only valid for last parsed bar.
     internal fun without(bar: String, hidden: Int): String {
         if (bar != lastBar || hidden and present == 0) return bar
         val sb = StringBuilder(bar.length)
@@ -139,7 +137,7 @@ object ActionBarListener {
         }
     }
 
-    // Stats sit five spaces apart and add-ons (T3!, ⁑ stacks) two apart; the colour codes before a gap belong to the piece after it.
+    // Stats 5 spaces apart, add-ons (T3!, ⁑ stacks) 2 apart; colour codes before a gap belong to next piece.
     private fun split(bar: String) {
         var start = 0
         var i = 0
@@ -227,7 +225,6 @@ object ActionBarListener {
         }
     }
 
-    // Digits and thousands commas from [from]; a decimal part is cut off. -1 when there is no number there.
     private fun number(s: String, from: Int): Int {
         var v = 0L
         var any = false
@@ -243,7 +240,6 @@ object ActionBarListener {
         return if (any) v.coerceAtMost(Int.MAX_VALUE.toLong()).toInt() else -1
     }
 
-    // The piece without the gap's spaces around its leading colour codes.
     private fun display(raw: String): String {
         val sb = StringBuilder(raw.length)
         var i = 0
@@ -265,7 +261,7 @@ object ActionBarListener {
         }
 
         on<MessageEvent.Overlay> {
-            // Every bar, even an unchanged one: the room-entry skip counts bars.
+            // Every bar incl. unchanged: room-entry skip counts bars.
             secrets(message)
             parse(component.string)
             effectiveHP = (currentHealth * (1 + currentDefense / 100f)).toInt()

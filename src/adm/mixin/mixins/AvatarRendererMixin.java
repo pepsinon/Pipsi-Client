@@ -1,7 +1,6 @@
 package com.adm.mixin.mixins;
 
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.adm.features.impl.render.Capes;
 import com.adm.features.impl.render.PlayerSize;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.entity.player.AvatarRenderer;
@@ -27,13 +26,5 @@ public class AvatarRendererMixin {
     private void extractRenderState(Avatar entity, AvatarRenderState state, float partialTicks, CallbackInfo ci) {
         if (!PlayerSize.INSTANCE.getEnabled() || !(entity instanceof AbstractClientPlayer clientAvatarEntity)) return;
         state.setData(PlayerSize.getGAME_PROFILE_KEY(), clientAvatarEntity.getGameProfile());
-    }
-
-    @Inject(
-            method = "extractRenderState(Lnet/minecraft/world/entity/Avatar;Lnet/minecraft/client/renderer/entity/state/AvatarRenderState;F)V",
-            at = @At("TAIL")
-    )
-    private void ec$applyCape(Avatar entity, AvatarRenderState state, float partialTicks, CallbackInfo ci) {
-        Capes.applyCape(state, entity);
     }
 }

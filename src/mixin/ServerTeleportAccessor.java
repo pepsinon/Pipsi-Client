@@ -5,11 +5,7 @@ import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Accessor;
 
-/**
- * ADS replays: the teleport the server waits on the client to accept. A replay accepts it itself before the next recorded move, as the
- * recorded client did within the tick (at a replay's fast tick rate your real client's accept comes many server ticks late, and every
- * move before it is dropped).
- */
+// ADS replays: at fast tick rate real client's teleport accept arrives many ticks late and moves before it are dropped -> replay self-accepts before next recorded move (as recorded client did within the tick).
 @Mixin(ServerGamePacketListenerImpl.class)
 public interface ServerTeleportAccessor {
     @Accessor("awaitingPositionFromClient")

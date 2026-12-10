@@ -7,10 +7,7 @@ import net.minecraft.client.renderer.oit.OitStage;
 import org.joml.Matrix4f;
 import org.jspecify.annotations.Nullable;
 
-/**
- * Bridge into {@link net.minecraft.client.renderer.rendertype.RenderType} for binding retained GPU
- * draws directly on a {@link RenderPass} without allocating transient {@code PreparedRenderType} objects.
- */
+// Binds retained GPU draws on a RenderPass without a transient PreparedRenderType each.
 public interface RenderTypePrepareAccess {
    String aeterna$name();
 
@@ -22,5 +19,14 @@ public interface RenderTypePrepareAccess {
 
    GpuBufferSlice aeterna$writeDynamicTransforms(Matrix4f modelView);
 
-   void aeterna$bindTextures(RenderPass pass);
+   // prepare only: may load and upload textures
+   void aeterna$resolveTextures(long frame);
+
+   // false: not resolved this frame, nothing bound
+   boolean aeterna$bindTextures(RenderPass pass, long frame);
+
+   // per-slot deduplicated bind through GpuPassState -> skips Sampler1/2 and shared atlas rebinds across RenderTypes
+   default boolean aeterna$bindTextures(RenderPass pass, long frame, GpuPassState passState) {
+      return aeterna$bindTextures(pass, frame);
+   }
 }

@@ -18,7 +18,8 @@ import io.github.aeterna.StateVerifier;
 import io.github.aeterna.VertexReplay;
 import io.github.aeterna.mixin.BufferBuilderAccessor;
 import io.github.aeterna.mixin.RenderTypeFeatureRendererInvoker;
-import java.nio.ByteBuffer;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -45,16 +46,11 @@ import org.joml.Matrix4fc;
 import org.joml.Vector3f;
 import org.jspecify.annotations.Nullable;
 
-/**
- * GPU-retained mesh cache for dynamic/moving item submits (held swords/items, worn skulls/items,
- * bobbing dropped items) that bypass static entity residency.
- *
- * <p>On first sight, the item's vertices written by vanilla {@code ItemFeatureRenderer} are
- * captured, inverted back into item-local space, and uploaded once to VRAM. Subsequent frames
- * draw the cached GPU buffer with the item's per-frame {@code PoseStack.Pose} matrix.
- */
+// moving items (held, worn skulls, bobbing drops) bypass static residency: verts from vanilla ItemFeatureRenderer captured once,
+// inverted to item-local space, uploaded; later frames draw buffer w/ per-frame pose
 public final class ItemGpuBatchManager {
-   public static final int MIN_DYNAMIC_GPU_VERTICES = 256;
+   public static final int MIN_DYNAMIC_GPU_VERTICES = 96;
+   private static final VarHandle FLOAT_NATIVE = MethodHandles.byteArrayViewVarHandle(float[].class, ByteOrder.nativeOrder());
    private static final int MAX_MESHES = 512;
    private static final int MAX_QUAD_LISTS = 1024;
    private static final int[] EMPTY_INTS = new int[0];
@@ -95,7 +91,7 @@ public final class ItemGpuBatchManager {
    private static int framePhaseMask;
    private static boolean preparedThisFrame;
    private static boolean frameUseOit;
-   // Exact SubmitNodeStorage owned by GameRenderer.renderItemInHand; see GpuRegionBatchManager.activeLevelStorage.
+   // SubmitNodeStorage of GameRenderer.renderItemInHand; cf GpuRegionBatchManager.activeLevelStorage
    private static @Nullable Object activeHandStorage;
    private static boolean preparingHandFrame;
    private static int activePoolIndex;
@@ -115,9 +111,22 @@ public final class ItemGpuBatchManager {
 
    public static void syncLevel(@Nullable Level level) {
       if (level != activeLevel) {
-         clearAll();
+         onWorldSwap();
          activeLevel = level;
       }
+   }
+
+   public static void onWorldSwap() {
+      SOLID_DRAWS.clear();
+      OIT_DRAWS.clear();
+      TRANSLUCENT_DRAWS.clear();
+      activePoolIndex = 0;
+      activeLevel = null;
+      framePhaseMask = 0;
+      preparedThisFrame = false;
+      activeHandStorage = null;
+      preparingHandFrame = false;
+      clearCapture();
    }
 
    public static void clearAll() {
@@ -129,6 +138,9 @@ public final class ItemGpuBatchManager {
       OIT_DRAWS.clear();
       TRANSLUCENT_DRAWS.clear();
       QUAD_LIST_CACHE.clear();
+      POOL_ITEMS.clear();
+      activePoolIndex = 0;
+      activeLevel = null;
       framePhaseMask = 0;
       preparedThisFrame = false;
       activeHandStorage = null;
@@ -269,8 +281,7 @@ public final class ItemGpuBatchManager {
          return false;
       }
       VertexReplay.Hint hint = ((HintHolder)(Object)submit).aeterna$hint();
-      // Let settling/static entity items flow to VertexReplay so SubmitReplay can bake them into
-      // a static RegionCell, but promote animated-hint items (e.g. moving mobs' held weapons) to GPU.
+      // non-animated hint -> VertexReplay (SubmitReplay bakes into static RegionCell); animated (mob held weapons) -> GPU
       if (hint != null && !VertexReplay.isAnimatedHint(hint)) {
          return false;
       }
@@ -318,7 +329,7 @@ public final class ItemGpuBatchManager {
          return false;
       }
       Object state = submit.state();
-      if (state != Unit.INSTANCE && !(state instanceof Float)) {
+      if (state != Unit.INSTANCE && !(state instanceof Float) && !(state instanceof SkullModelBase.State)) {
          return false;
       }
 
@@ -328,7 +339,7 @@ public final class ItemGpuBatchManager {
 
    private static boolean tryHitOrArmCapture(Object renderer, RenderType renderType, Pose pose) {
       ItemMesh mesh = MESH_CACHE.get(LOOKUP_KEY);
-      if (mesh != null && !mesh.retired && !mesh.buffer.isClosed()) {
+      if (mesh != null && !mesh.retired && !mesh.allocation.isClosed()) {
          queueDraw(mesh, pose.pose());
          itemHits++;
          return true;
@@ -395,12 +406,12 @@ public final class ItemGpuBatchManager {
          return;
       }
 
-      GpuBuffer buffer = GpuRetainedPool.createVertexBuffer("AeternaItem", totalBytes);
-      GpuRetainedPool.uploadSegments(buffer, 0L, List.of(local));
+      GpuVertexSlabPool.Allocation alloc = GpuVertexSlabPool.allocate("AeternaItem", totalBytes);
+      GpuRetainedPool.uploadSegments(alloc.buffer, alloc.byteOffset, List.of(local));
       meshUploads++;
 
       int indexCount = PrimitiveTopology.QUADS.indexCount(count);
-      ItemMesh mesh = new ItemMesh(buffer, renderType, phase, indexCount);
+      ItemMesh mesh = new ItemMesh(alloc, renderType, phase, indexCount);
       ItemMesh prev = MESH_CACHE.put(key, mesh);
       if (prev != null) {
          prev.retire();
@@ -452,6 +463,15 @@ public final class ItemGpuBatchManager {
       if (TRANSLUCENT_DRAWS.size() > 1) {
          TRANSLUCENT_DRAWS.sort(BACK_TO_FRONT);
       }
+      resolveTextures(SOLID_DRAWS);
+      resolveTextures(OIT_DRAWS);
+      resolveTextures(TRANSLUCENT_DRAWS);
+   }
+
+   private static void resolveTextures(List<DrawItem> draws) {
+      for (int i = 0, n = draws.size(); i < n; i++) {
+         GpuTextures.resolve(draws.get(i).mesh.access);
+      }
    }
 
    public static boolean hasPhase(GpuPassPhase phase) {
@@ -469,7 +489,7 @@ public final class ItemGpuBatchManager {
          return;
       }
       if (!preparedThisFrame) {
-         prepareFrame();
+         return;
       }
 
       if (phase != GpuPassPhase.TRANSLUCENT) {
@@ -499,11 +519,23 @@ public final class ItemGpuBatchManager {
 
       Matrix4f baseMv = RenderSystem.getModelViewStack();
 
+      DynamicTransformBatcher.begin();
       for (int i = 0, n = list.size(); i < n; i++) {
          DrawItem item = list.get(i);
          ItemMesh mesh = item.mesh;
-         // ItemMesh.retire() is the sole path that closes mesh.buffer and clearAll() clears draw lists;
-         // checking mesh.retired still guards against mid-frame LRU eviction from MESH_CACHE.
+         if (mesh.retired) {
+            item.batchSlot = -1;
+            continue;
+         }
+         item.mvCopy.set(baseMv).mul(item.modelMatrix);
+         item.batchSlot = mesh.usesDefaultDynamic ? DynamicTransformBatcher.add(item.mvCopy) : -1;
+      }
+      GpuBufferSlice[] batchedSlices = DynamicTransformBatcher.upload();
+
+      for (int i = 0, n = list.size(); i < n; i++) {
+         DrawItem item = list.get(i);
+         ItemMesh mesh = item.mesh;
+         // only ItemMesh.retire() closes buffer, clearAll() clears lists; retired check guards mid-frame LRU eviction from MESH_CACHE
          if (mesh.retired) {
             continue;
          }
@@ -527,11 +559,12 @@ public final class ItemGpuBatchManager {
             }
          }
          passState.bindPipeline(pass, compiled);
-         passState.bindTextures(pass, mesh.renderType, access);
+         if (!passState.bindTextures(pass, mesh.renderType, access)) {
+            continue;
+         }
 
-         item.mvCopy.set(baseMv).mul(item.modelMatrix);
-         GpuBufferSlice dynamicSlice = mesh.usesDefaultDynamic
-            ? RenderSystem.getDynamicUniforms().writeTransform(item.mvCopy)
+         GpuBufferSlice dynamicSlice = item.batchSlot >= 0
+            ? batchedSlices[item.batchSlot]
             : access.aeterna$writeDynamicTransforms(item.mvCopy);
          passState.bindDynamicTransforms(pass, dynamicSlice);
 
@@ -557,27 +590,26 @@ public final class ItemGpuBatchManager {
       int totalBytes = vertexCount * stride;
       byte[] dst = new byte[totalBytes];
       System.arraycopy(src, 0, dst, 0, totalBytes);
-      ByteBuffer out = ByteBuffer.wrap(dst).order(ByteOrder.nativeOrder());
       for (int i = 0; i < vertexCount; i++) {
          int base = i * stride;
          int p = base + posOffset;
-         SCRATCH_VEC.set(out.getFloat(p), out.getFloat(p + 4), out.getFloat(p + 8));
+         SCRATCH_VEC.set((float)FLOAT_NATIVE.get(dst, p), (float)FLOAT_NATIVE.get(dst, p + 4), (float)FLOAT_NATIVE.get(dst, p + 8));
          invPose.transformPosition(SCRATCH_VEC);
-         out.putFloat(p, SCRATCH_VEC.x);
-         out.putFloat(p + 4, SCRATCH_VEC.y);
-         out.putFloat(p + 8, SCRATCH_VEC.z);
+         FLOAT_NATIVE.set(dst, p, SCRATCH_VEC.x);
+         FLOAT_NATIVE.set(dst, p + 4, SCRATCH_VEC.y);
+         FLOAT_NATIVE.set(dst, p + 8, SCRATCH_VEC.z);
 
          if (normalOffset >= 0) {
             int n = base + normalOffset;
-            SCRATCH_VEC.set(out.get(n) / 127.0F, out.get(n + 1) / 127.0F, out.get(n + 2) / 127.0F);
+            SCRATCH_VEC.set(dst[n] / 127.0F, dst[n + 1] / 127.0F, dst[n + 2] / 127.0F);
             invNormal.transform(SCRATCH_VEC);
             float len = SCRATCH_VEC.length();
             if (len > 1.0E-6F) {
                SCRATCH_VEC.div(len);
             }
-            out.put(n, packSnorm8(SCRATCH_VEC.x));
-            out.put(n + 1, packSnorm8(SCRATCH_VEC.y));
-            out.put(n + 2, packSnorm8(SCRATCH_VEC.z));
+            dst[n] = packSnorm8(SCRATCH_VEC.x);
+            dst[n + 1] = packSnorm8(SCRATCH_VEC.y);
+            dst[n + 2] = packSnorm8(SCRATCH_VEC.z);
          }
       }
       return dst;
@@ -732,7 +764,7 @@ public final class ItemGpuBatchManager {
    }
 
    private static final class ItemMesh {
-      final GpuBuffer buffer;
+      final GpuVertexSlabPool.Allocation allocation;
       final GpuBufferSlice wholeSlice;
       final RenderType renderType;
       final RenderTypePrepareAccess access;
@@ -743,9 +775,9 @@ public final class ItemGpuBatchManager {
       @Nullable OitStage cachedOitStage;
       boolean retired;
 
-      ItemMesh(GpuBuffer buffer, RenderType renderType, GpuPassPhase phase, int indexCount) {
-         this.buffer = buffer;
-         this.wholeSlice = buffer.slice(0L, buffer.size());
+      ItemMesh(GpuVertexSlabPool.Allocation allocation, RenderType renderType, GpuPassPhase phase, int indexCount) {
+         this.allocation = allocation;
+         this.wholeSlice = allocation.wholeSlice();
          this.renderType = renderType;
          this.access = (RenderTypePrepareAccess)(Object)renderType;
          this.usesDefaultDynamic = this.access.aeterna$usesDefaultDynamicTransform();
@@ -756,7 +788,7 @@ public final class ItemGpuBatchManager {
       void retire() {
          if (!this.retired) {
             this.retired = true;
-            GpuRetainedPool.retire(this.buffer);
+            this.allocation.release();
          }
       }
    }
@@ -771,5 +803,6 @@ public final class ItemGpuBatchManager {
       final Matrix4f modelMatrix = new Matrix4f();
       final Matrix4f mvCopy = new Matrix4f();
       double distSq;
+      int batchSlot = -1;
    }
 }

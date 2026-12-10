@@ -4,7 +4,6 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 
-/** A point, without Minecraft's types. */
 data class P(val x: Double, val y: Double, val z: Double) {
     operator fun plus(o: P) = P(x + o.x, y + o.y, z + o.z)
     operator fun minus(o: P) = P(x - o.x, y - o.y, z - o.z)
@@ -12,34 +11,19 @@ data class P(val x: Double, val y: Double, val z: Double) {
     fun dist(o: P) = Math.sqrt((x - o.x) * (x - o.x) + (y - o.y) * (y - o.y) + (z - o.z) * (z - o.z))
 }
 
-/**
- * One of your P3 runs as a ghost can play it back ([GhostPlayer]): where you were every server
- * tick from Goldor's first line (n = 0) and what you did.
- *
- * [events]:
- *  - `done` [Ev.a] = station id: you finished it (terminal, lever, device);
- *  - `gate` [Ev.k] = gate: you blew it;
- *  - `leap` [Ev.a] = class: you leapt onto them;
- *  - `ee` [Ev.k] = into, [Ev.a] = class: they were on their early-enter spot for [Ev.k] (you too);
- *  - `left` [Ev.k] = into, [Ev.a] = your class: you left your early-enter spot (over 3 blocks off it);
- *  - `back` [Ev.k] = into: and were back on it within 2 s (it wasn't leaving);
- *  - `landed` [Ev.a] = class: they leapt onto you;
- *  - `recore` [Ev.a] = class: the core early enterer stood on the recore, in the core (you: were in it);
- *  - `core`: you were in the core (it open);
- *  - `swing`: you swung.
- * [sectionN]: n each section started (1-4; 5 = the core opened), -1 if it didn't.
- */
+// Own P3 run for GhostPlayer; n = server t from Goldor first line. time = sectionN[5] (core open n).
+// events: done a=station (term/lever/device); gate k; leap a=class (you onto them); landed a=class (they onto you);
+// ee k=into a=class (on early-enter spot, you too); left k a=your class (>3 blocks off spot); back k (within 2 s, wasn't leaving);
+// recore a=class (core EE on recore, in core; you: in it); core (you in open core); swing. sectionN[1..4] section start n, [5] core open; -1 not reached.
 class GhostRun(
     val clazz: String,
     val skill: String,
-    /** n the core opened: the run's time. */
     val time: Int,
     val frames: List<Frame>,
     val events: List<Ev>,
     val sectionN: IntArray,
     val date: Long = 0,
 ) {
-    /** Where you were at one tick, looking which way, holding what (a [Party] held key). */
     data class Frame(val p: P, val yaw: Float, val pitch: Float, val held: String = "")
 
     data class Ev(val n: Int, val type: String, val a: String = "", val k: Int = 0)
@@ -47,7 +31,6 @@ class GhostRun(
     fun frame(n: Int): Frame = frames[n.coerceIn(0, frames.size - 1)]
     val end get() = frames.size - 1
 
-    /** The stations you finished, in order. */
     val jobs: List<String> get() = events.filter { it.type == "done" }.map { it.a } + events.filter { it.type == "gate" }.map { "gate ${it.k}" }
 
     fun toJson(): String {
@@ -58,7 +41,7 @@ class GhostRun(
         o.addProperty("time", time)
         o.addProperty("date", date)
         o.add("sections", JsonArray().apply { sectionN.forEach { add(it) } })
-        // Frames: x y z yaw pitch, rounded (1/100 block, 1/10 degree); held items as changes.
+        // JSON {v,class,skill,time,date,sections[],frames:[x,y,z,yaw,pitch]* (1/100 block, 1/10 deg), held:[[i,id]] changes only, events:[[n,type,a,k]]}
         val f = JsonArray()
         var held = ""
         val heldAt = JsonArray()
@@ -80,7 +63,7 @@ class GhostRun(
         private fun r(d: Double) = Math.round(d * 100) / 100.0
         private fun r1(d: Double) = Math.round(d * 10) / 10.0
 
-        /** Reads [toJson]'s; null if it isn't one (another version, cut short, not JSON). */
+        // null: other version, truncated, not JSON
         fun fromJson(text: String): GhostRun? = runCatching {
             val o = JsonParser.parseString(text).asJsonObject
             if (o.get("v")?.asInt != VERSION) return null

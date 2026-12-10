@@ -12,15 +12,8 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/**
- * Chat as the chat box gets it, for the Dungeon Recorder (HudCapture): every line offered to the
- * chat GUI (server, client and player messages alike, including the ones mods add themselves), the
- * ones actually shown (a mod cancelling addMessage, the chat hider among them, means offered but
- * never shown), deletions by signature and clears.
- *
- * Priority 1 so the "offered" hook runs ahead of any mod that cancels addMessage. Read only; every
- * hook is require = 0 so a changed target can never stop the game from starting.
- */
+// Dungeon Recorder chat tap (HudCapture): offered (all lines incl. mod-added), shown (offered-not-shown = a mod cancelled addMessage, e.g. chat hider), deletions by signature, clears.
+// priority 1 -> "offered" runs before any cancelling mod. Read-only; all hooks require=0 so a moved target can't block startup.
 @Mixin(value = ChatComponent.class, priority = 1)
 public class ChatDisplayTapMixin {
 
@@ -33,7 +26,7 @@ public class ChatDisplayTapMixin {
         try {
             HudCapture.INSTANCE.chatOffered(contents, signature, source, tag);
         } catch (Throwable t) {
-            // the recorder must never break chat
+            // recorder must never break chat
         }
     }
 
@@ -46,7 +39,6 @@ public class ChatDisplayTapMixin {
         try {
             HudCapture.INSTANCE.chatShown(message);
         } catch (Throwable t) {
-            // the recorder must never break chat
         }
     }
 
@@ -59,7 +51,6 @@ public class ChatDisplayTapMixin {
         try {
             HudCapture.INSTANCE.chatDeleted(signature);
         } catch (Throwable t) {
-            // the recorder must never break chat
         }
     }
 
@@ -72,7 +63,6 @@ public class ChatDisplayTapMixin {
         try {
             HudCapture.INSTANCE.chatCleared(clearHistory);
         } catch (Throwable t) {
-            // the recorder must never break chat
         }
     }
 }

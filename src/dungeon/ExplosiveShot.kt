@@ -10,7 +10,8 @@ import com.adm.utils.Colors
 import com.engineerclient.EngineerClient
 import com.adm.utils.skyblock.dungeon.DungeonClass
 import com.adm.utils.skyblock.dungeon.DungeonUtils
-import com.engineerclient.hud.EngineerHudCache
+import com.engineerclient.hud.HudPhaseRules
+import com.engineerclient.hud.PhaseSetting
 import java.text.DecimalFormat
 
 object ExplosiveShot : Module(
@@ -21,11 +22,9 @@ object ExplosiveShot : Module(
     toggled = true,
 ) {
     private val onlyInBoss by BooleanSetting("Only In Boss", true, desc = "Only says the damage during the boss fight.")
-    private val timerOnlyInClear by BooleanSetting("Timer Only In Clear", false, desc = "Only shows the cooldown timer before the boss.")
     private val timerLabel by BooleanSetting("Timer Label", true, desc = "Shows \"Explosive Shot:\" before the time.")
 
     private val timerHud by HUD("Explosive Shot Timer", "Time left on Explosive Shot's cooldown.", true, 420, 82, 1f) { example ->
-        if (!example && timerOnlyInClear && (!DungeonUtils.inDungeons || DungeonUtils.inBoss)) return@HUD 0 to 0
         val left = if (example) 23400L else readyAt - System.currentTimeMillis()
         if (left <= 0) return@HUD 0 to 0
         val tenths = (left + 99) / 100
@@ -37,13 +36,12 @@ object ExplosiveShot : Module(
         }
         text(mc.font, shownText, 0, 0, Colors.WHITE.rgba, true)
         shownWidth to 9
-    }.withStateHash {
-        if (timerOnlyInClear && !DungeonUtils.inClear) 0L
-        else ((readyAt - System.currentTimeMillis() + 99) / 100).coerceAtLeast(0)
-    }
+    }.withStateHash { ((readyAt - System.currentTimeMillis() + 99) / 100).coerceAtLeast(0) }
+    private val timerOnlyInClear by PhaseSetting("Timer Only In Clear", timerHud, HudPhaseRules.CLEAR, false, desc = "Only shows the cooldown timer before the boss.")
 
     private const val LEAD = "Your Explosive Shot hit "
     private const val USED = "Used Explosive Shot!"
+    private const val COOLDOWN_LEAD = "Your Regular Ability is currently on cooldown for "
     private val hitLine = Regex("(\\d+) enem(?:y|ies) for ([\\d,.]+) damage\\.")
     private val cooldownLine = Regex("^Your Regular Ability is currently on cooldown for (\\d+) more seconds?\\.$")
     private val perEnemy = DecimalFormat("###,###,###,###")
@@ -54,7 +52,7 @@ object ExplosiveShot : Module(
     private var shownText = ""
     private var shownWidth = 0
 
-    // 40s, 2s less per 5 Archer levels
+    // 40 s, -2 s per 5 Archer levels
     private fun cooldownMs(): Long {
         val lvl = DungeonUtils.currentDungeonPlayer.clazzLvl.coerceAtLeast(0)
         return (40 - 2 * (lvl / 5)).coerceAtLeast(20) * 1000L
@@ -68,7 +66,7 @@ object ExplosiveShot : Module(
                 if (DungeonUtils.currentDungeonPlayer.clazz == DungeonClass.ARCHER) readyAt = System.currentTimeMillis() + cooldownMs()
                 return@on
             }
-            cooldownLine.matchEntire(message)?.let { m ->
+            if (message.startsWith(COOLDOWN_LEAD)) cooldownLine.matchEntire(message)?.let { m ->
                 if (DungeonUtils.currentDungeonPlayer.clazz != DungeonClass.ARCHER) return@on
                 val secs = m.groupValues[1].toLongOrNull() ?: return@on
                 val left = readyAt - System.currentTimeMillis()

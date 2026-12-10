@@ -20,14 +20,10 @@ import java.nio.file.StandardCopyOption
 import java.util.IdentityHashMap
 import java.util.concurrent.CompletableFuture
 
-/**
- * Rooms placed before their middle is in range: every column of every room design, hashed the way ADM hashes a room's core
- * column (RoomCore), indexed once from the room pack and kept on disk. A tile no room covers yet is read column by column as
- * its chunks come in (the edge of a room loads before its middle), and the design, turn and place that most of its columns
- * agree on, and that the rest don't contradict, is placed. Only until ADM or a teammate names the room.
- */
+// Place rooms before their middle loads: every design column hashed as ADM core (RoomCore), indexed once from room pack, cached on disk.
+// Uncovered tile read column by column as chunks arrive (edge before middle); design+turn+place most columns agree on and rest don't contradict wins. Only until ADM/teammate names room.
 object RoomEdges {
-    /** A hash found at more places than this says nothing (plain walls and floors). */
+    // hash at > this many places = uninformative (plain walls/floors)
     private const val COMMON = 48
     private const val VOTES = 12
     private const val STEP_MS = 200L
@@ -35,7 +31,7 @@ object RoomEdges {
 
     class Found(val design: RoomDesign, val rot: Rot, val tiles: List<Tile>)
 
-    // The index: column hashes sorted, and beside each, where it is (design index << 16 | x << 8 | z).
+    // index: sorted column hashes, parallel places (design idx << 16 | x << 8 | z); COMMON hashes dropped
     @Volatile private var hashes: IntArray? = null
     @Volatile private var places: IntArray? = null
     private var designs: List<RoomDesign> = emptyList()
@@ -47,7 +43,6 @@ object RoomEdges {
 
     fun reset() { dirty.fill(true) }
 
-    /** A chunk came in: the tiles it touches are worth a look again. */
     fun chunk(cx: Int, cz: Int) {
         for (x in intArrayOf(cx shl 4, (cx shl 4) + 15)) for (z in intArrayOf(cz shl 4, (cz shl 4) + 15)) {
             val tx = Math.floorDiv(x - DungeonFrame.ORIGIN, DungeonFrame.PITCH); val tz = Math.floorDiv(z - DungeonFrame.ORIGIN, DungeonFrame.PITCH)
@@ -55,7 +50,7 @@ object RoomEdges {
         }
     }
 
-    /** One tile looked at, every [STEP_MS] at most (render thread): a room found on it, or null. [taken]: a tile already has one. */
+    // render thread, 1 tile per STEP_MS max; taken(tile): already has a room
     fun step(level: ClientLevel, pack: RoomPack, taken: (Int) -> Boolean): Found? {
         val now = System.currentTimeMillis()
         if (now - stepAt < STEP_MS) return null
@@ -71,13 +66,10 @@ object RoomEdges {
         return null
     }
 
-    // --- the live tile ----------------------------------------------------------------------------------------------------
-
     private fun look(level: ClientLevel, pack: RoomPack, tx: Int, tz: Int, taken: (Int) -> Boolean): Found? {
         val hs = hashes ?: return null; val ps = places ?: return null
         val x0 = DungeonFrame.ORIGIN + tx * DungeonFrame.PITCH; val z0 = DungeonFrame.ORIGIN + tz * DungeonFrame.PITCH
         val pos = BlockPos.MutableBlockPos()
-        // Every other column of the tile that's loaded and has anything in it.
         val cols = ArrayList<IntArray>()
         for (x in x0..x0 + 30 step 2) for (z in z0..z0 + 30 step 2) {
             if (!level.hasChunk(x shr 4, z shr 4)) continue
@@ -88,9 +80,8 @@ object RoomEdges {
         return identify(cols, pack, hs, ps, designs, taken)
     }
 
-    /** The room [cols] (x, z, column hash of the world) are the columns of, if they say so clearly enough. */
     internal fun identify(cols: List<IntArray>, pack: RoomPack, hs: IntArray, ps: IntArray, designs: List<RoomDesign>, taken: (Int) -> Boolean): Found? {
-        // Each column votes for every design, turn and grid-aligned place it could be.
+        // each column votes for every design/turn/grid-aligned place it could be
         val votes = HashMap<Long, Int>()
         for ((wx, wz, h) in cols) {
             var i = lowerBound(hs, h)
@@ -116,7 +107,7 @@ object RoomEdges {
         val otx = ((best.key / 16) % 16).toInt() - 8; val otz = (best.key % 16).toInt() - 8
         val tiles = runCatching { Placement.tilesFor(d.shape, rot, otx, otz) }.getOrNull() ?: return null
         if (tiles.any { it.x !in 0..5 || it.z !in 0..5 || taken(it.z * 6 + it.x) }) return null
-        // Checked against every column read: most agree, few say otherwise.
+        // verify vs all columns read: most agree, few contradict
         val placed = runCatching { d.place(rot, tiles) }.getOrNull() ?: return null
         val vol = pack.volume(d) ?: return null
         var agree = 0; var disagree = 0
@@ -130,7 +121,6 @@ object RoomEdges {
 
     private fun turns(d: RoomDesign): List<Rot> = if (d.type.equals("fairy", true)) listOf(Rot.SOUTH) else d.rotations.ifEmpty { Placement.legalRotations(d.shape) }
 
-    /** Canonical cell (x, z) of [d] turned [rot]: where it sits in the placed box (Placement.toWorld less the origin). */
     private fun box(d: RoomDesign, rot: Rot, x: Int, z: Int): Pair<Int, Int> = when (rot) {
         Rot.SOUTH -> x to z
         Rot.NORTH -> (d.w - 1 - x) to (d.d - 1 - z)
@@ -143,8 +133,6 @@ object RoomEdges {
         while (lo < hi) { val m = (lo + hi) ushr 1; if (a[m] < v) lo = m + 1 else hi = m }
         return lo
     }
-
-    // --- the index --------------------------------------------------------------------------------------------------------
 
     private fun index(pack: RoomPack) {
         if (indexing || System.currentTimeMillis() < indexRetryAt) return
@@ -181,7 +169,6 @@ object RoomEdges {
         }
     }
 
-    /** Every column of every design: (hashes sorted, places beside them), less the hashes found at too many places. */
     internal fun build(pack: RoomPack, ds: List<RoomDesign>): Pair<IntArray, IntArray> {
         val all = ArrayList<Long>()
         for ((di, d) in ds.withIndex()) {
@@ -201,8 +188,6 @@ object RoomEdges {
         }
         return IntArray(keep.size) { (keep[it] shr 32).toInt() } to IntArray(keep.size) { keep[it].toInt() }
     }
-
-    // --- ADM's column hash -----------------------------------------------------------------------------------------------
 
     private val names = IdentityHashMap<Block, String>()
     private fun nameOf(b: Block): String = names.getOrPut(b) { BuiltInRegistries.BLOCK.getKey(b).toString() }

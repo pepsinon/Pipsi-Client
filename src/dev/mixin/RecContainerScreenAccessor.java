@@ -6,10 +6,7 @@ import net.minecraft.world.inventory.Slot;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Accessor;
 
-/**
- * The Dungeon Recorder's view of a container screen (ScreenCapture): where the window sits, the
- * slot under the mouse and a drag (quick craft) in progress.
- */
+// Dungeon Recorder ScreenCapture: window pos, hovered slot, quick-craft drag.
 @Mixin(AbstractContainerScreen.class)
 public interface RecContainerScreenAccessor {
 

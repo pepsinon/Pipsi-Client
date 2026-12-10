@@ -6,10 +6,6 @@ import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.pow
 
-/**
- * Pure computation and rendering helpers for Terminals -> Research-Backed Speed Aids.
- * All visual & audio aids work identically in real F7/M7 terminals and /termsim.
- */
 object TermSpeedAids {
     val CONTRAST_N1 = Color(0xFF, 0xEE, 0x33, 1f)
     val CONTRAST_N2 = Color(0x22, 0xE5, 0xFF, 1f)
@@ -17,7 +13,6 @@ object TermSpeedAids {
     val CONTRAST_N4 = Color(0x7A, 0x52, 0xCC, 0.67f)
     val DARK_TEXT_RGBA = 0xFF111111.toInt()
 
-    /** The fill of the [n]th next pane in Numbers, null for none. */
     fun contrastColor(n: Int): Color? = if (Terminals.threeNumberColors) when (n) {
         1 -> Terminals.contrast1
         2 -> Terminals.contrast2
@@ -36,7 +31,6 @@ object TermSpeedAids {
         return contrastColor(kind - TerminalHandler.NUMBER_1 + 1)?.let { darkReadsBetter(it.rgba) } == true
     }
 
-    /** Whether [DARK_TEXT_RGBA] has more WCAG contrast than white on [rgba]. */
     internal fun darkReadsBetter(rgba: Int): Boolean {
         val fill = luminance(rgba) + 0.05
         return fill * fill > 1.05 * (luminance(DARK_TEXT_RGBA) + 0.05)
@@ -50,57 +44,15 @@ object TermSpeedAids {
         return 0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0)
     }
 
-    /** Computes up to [maxLen] target slots for path-line lookahead. */
-    internal fun computePath(slots: List<Int>, ordered: Boolean, anchorSlot: Int, maxLen: Int = 3): IntArray {
-        if (slots.isEmpty() || maxLen <= 0) return IntArray(0)
-        if (ordered) {
-            val out = ArrayList<Int>(minOf(maxLen, slots.size))
-            for (s in slots) {
-                if (s !in out) {
-                    out += s
-                    if (out.size >= maxLen) break
-                }
-            }
-            return out.toIntArray()
-        }
-        val remaining = LinkedHashSet<Int>(slots.size).apply { addAll(slots) }
-        val out = ArrayList<Int>(minOf(maxLen, remaining.size))
-        fun dist(a: Int, b: Int) = hypot(((a % 9) - (b % 9)).toDouble(), ((a / 9) - (b / 9)).toDouble())
-        var cur = if (anchorSlot >= 0 && anchorSlot in remaining) {
-            anchorSlot
-        } else if (anchorSlot >= 0) {
-            remaining.minBy { dist(anchorSlot, it) }
-        } else {
-            // Grid center (row 2, col 4 -> slot 22) when no cursor/lastClicked anchor exists.
-            remaining.minBy { dist(22, it) }
-        }
-        out += cur
-        remaining.remove(cur)
-        while (out.size < maxLen && remaining.isNotEmpty()) {
-            val next = remaining.minBy { dist(cur, it) }
-            out += next
-            remaining.remove(next)
-            cur = next
-        }
-        return out.toIntArray()
+    // Numbers in its fixed order, others along the handler's fastest route over the whole window.
+    private fun order(t: TerminalHandler): List<Int> = if (t.type == TerminalTypes.NUMBERS) t.solution else t.route
+
+    fun primaryFor(t: TerminalHandler, numbers: Boolean = Terminals.popOutNumbers): Int {
+        if (t.type == TerminalTypes.MELODY || (t.type == TerminalTypes.NUMBERS && !numbers)) return -1
+        return order(t).firstOrNull() ?: -1
     }
 
-    /** Primary highlighted slot for Hick-Hyman pop-out: never fights the player's hovered valid target. */
-    internal fun primaryTarget(slots: List<Int>, ordered: Boolean, hoveredSlot: Int, lastClicked: Int): Int {
-        if (slots.isEmpty()) return -1
-        if (!ordered && hoveredSlot >= 0 && hoveredSlot in slots) return hoveredSlot
-        val anchor = if (hoveredSlot >= 0) hoveredSlot else lastClicked
-        return computePath(slots, ordered, anchor, 1).firstOrNull() ?: -1
-    }
-
-    fun primaryFor(t: TerminalHandler, hoveredSlot: Int): Int {
-        if (t.type == TerminalTypes.NUMBERS || t.type == TerminalTypes.MELODY) return -1
-        val ordered = t is RubixHandler && t.orderedRoute().isNotEmpty()
-        val slots = if (t is RubixHandler && t.orderedRoute().isNotEmpty()) t.orderedRoute() else t.solution
-        return primaryTarget(slots, ordered, hoveredSlot, t.lastClicked)
-    }
-
-    /** Number of 500ms Melody steps until pointer (1..5) reaches [targetCol] (1..5). */
+    // Melody pointer moves 1 col / 500 ms; cols 1..5
     internal fun melodyStepsUntilAligned(pointerCol: Int, direction: Int, targetCol: Int): Int {
         if (pointerCol !in 1..5 || targetCol !in 1..5) return -1
         if (pointerCol == targetCol) return 0
@@ -116,7 +68,6 @@ object TermSpeedAids {
         return if (p == targetCol) steps else -1
     }
 
-    /** Scales RGB down and slightly reduces alpha to dim future targets cleanly. */
     internal fun dimRgba(rgba: Int): Int {
         val a = (((rgba ushr 24) and 0xFF) * 0.70f).toInt().coerceIn(0, 255)
         val r = (((rgba ushr 16) and 0xFF) * 0.45f).toInt().coerceIn(0, 255)
@@ -125,7 +76,6 @@ object TermSpeedAids {
         return (a shl 24) or (r shl 16) or (g shl 8) or b
     }
 
-    /** Pitch curve for Rising Progress Click Pitch, peaking with a crisp 1.9f chime at 1 click left. */
     internal fun risingPitch(remainingAfterClick: Int, totalClicks: Int): Float {
         if (remainingAfterClick == 1) return 1.9f
         val done = (totalClicks - remainingAfterClick).coerceAtLeast(0)
@@ -154,15 +104,11 @@ object TermSpeedAids {
     fun drawPathOverlay(
         g: GuiGraphicsExtractor,
         t: TerminalHandler,
-        hoveredSlot: Int,
         centerX: (Int) -> Float,
         centerY: (Int) -> Float,
     ) {
         if (!Terminals.researchPathLines || t.type == TerminalTypes.MELODY) return
-        val ordered = t.type == TerminalTypes.NUMBERS || (t is RubixHandler && t.orderedRoute().isNotEmpty())
-        val slots = if (t is RubixHandler && t.orderedRoute().isNotEmpty()) t.orderedRoute() else t.solution
-        val anchor = if (hoveredSlot >= 0) hoveredSlot else t.lastClicked
-        val path = computePath(slots, ordered, anchor, 3)
+        val path = order(t)
         if (path.size < 2) return
         if (path.size >= 3) {
             drawLine(g, centerX(path[1]), centerY(path[1]), centerX(path[2]), centerY(path[2]), Terminals.pathLineWidth * 2f / 3f, Terminals.pathLineColor2.rgba)
@@ -177,14 +123,6 @@ object TermSpeedAids {
         rect(g, x, y + h - thickness, w, thickness, rgba)
         rect(g, x, y + thickness, thickness, h - thickness * 2f, rgba)
         rect(g, x + w - thickness, y + thickness, thickness, h - thickness * 2f, rgba)
-    }
-
-    fun drawRubixAccent(g: GuiGraphicsExtractor, kind: Int, x: Float, y: Float, w: Float, h: Float) {
-        if (!Terminals.researchRubixSymbols) return
-        when (kind) {
-            TerminalHandler.RUBIX_1, TerminalHandler.RUBIX_2 -> rect(g, x, y, 2f, h, 0xFF55FF55.toInt())
-            TerminalHandler.RUBIX_M1, TerminalHandler.RUBIX_M2 -> rect(g, x + w - 2f, y, 2f, h, 0xFFFF5555.toInt())
-        }
     }
 
     fun drawMelodyApproachBar(g: GuiGraphicsExtractor, m: MelodyHandler, x: Float, y: Float, w: Float, h: Float) {

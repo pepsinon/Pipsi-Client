@@ -67,6 +67,11 @@ object DungeonWaypoints : Module(
         modMessage("§aSuccessfully reset current room!")
     }
 
+    val bossOutside by BooleanSetting("Boss Waypoints Outside Boss", false, desc = "Also shows boss waypoints outside the boss room.")
+    private val bossManager by ActionSetting("Boss Waypoint Manager", desc = "List, edit, switch off, import and export boss waypoints.") {
+        BossWaypoints.openScreen(mc.gui.screen())
+    }
+
     val partyWaypoints by BooleanSetting("Party Waypoints", true, desc = "Adds waypoints from coordinates party members send.")
     val allChatWaypoints by BooleanSetting("From All Chat", false, desc = "Also from coordinates sent in all and co-op chat.").withDependency { partyWaypoints }
     val personalWaypoints by BooleanSetting("Personal Waypoints", false, desc = "Also from coordinates you send.").withDependency { partyWaypoints }
@@ -76,7 +81,7 @@ object DungeonWaypoints : Module(
     val chatWaypointColor by ColorSetting("Chat Waypoint Color", Colors.MINECRAFT_GOLD, true, desc = "Color of chat waypoints.").withDependency { partyWaypoints && !randomChatColor }
 
     init {
-        // Boss waypoint commands register on load, whether or not this is on.
+        // Boss waypoint commands register on load even when off.
         BossWaypoints
         TemporaryWaypoints
 
@@ -114,7 +119,7 @@ object DungeonWaypoints : Module(
         NONE, NORMAL, SECRET, ETHERWARP
     }
 
-    // Field names and order are the saved pack format.
+    // Field names+order = saved pack format.
     data class DungeonWaypoint(
         val blockPos: BlockPos, val color: Color, val filled: Boolean,
         val depth: Boolean, val aabb: AABB, val title: String? = null,

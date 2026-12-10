@@ -18,19 +18,10 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/**
- * The boss practice: the sim's server never kicks for "Invalid move player packet received" over timing alone. 26.x disconnects a
- * player whose second position packet lands in the same server tick, and one whose teleport accept comes with no
- * teleport waiting. The sim's lag layer holds client packets back and lets them go together, so a teleport (etherwarp's
- * accept plus the client's position right after) did both. In the sim a second position in a tick is taken like the
- * first (as before 26.x) and a stale accept is dropped. The ADS world gets the same: a client catching up ticks after a hitch
- * (the world finishing loading) sends two positions in one server tick, which kicked within 2 s of joining (2026-10-27). NaN or out-of-world values still disconnect.
- * <p>
- * Nor does it pull you back for "moved wrongly": the sim's world and your client's differ in places (blocks sent to the
- * client only, puzzle and door blocks set a tick apart), and the snap back, sent in the tick of an etherwarp, put you at
- * the old spot and then warped you again (a double etherwarp). Hypixel's worlds match, so it never does that there. The
- * server takes your position as sent; "moved too quickly" still pulls you back.
- */
+// Sim server + ADS world only (Hypixel never kicks/snaps for these; ADS mod has own copy). 26.x kicks "Invalid move player packet received" on 2nd position in same server tick or accept w/ no teleport waiting:
+// sim lag layer releases held packets together (etherwarp accept + following pos hit both); ADS: client catching up after load hitch sends 2 pos/tick, kicked within 2s of join (2026-10-27).
+// -> 2nd pos/tick taken like first (pre-26.x), stale accept dropped. No "moved wrongly" snap: sim world != client's (client-only blocks, puzzle/door blocks a tick apart);
+// snap in etherwarp tick caused double etherwarp. Position taken as sent; NaN/out-of-world still disconnect, "moved too quickly" still snaps.
 @Mixin(ServerGamePacketListenerImpl.class)
 public class SimMoveGuardMixin {
     @Shadow public ServerPlayer player;
@@ -38,7 +29,6 @@ public class SimMoveGuardMixin {
     @Shadow private Vec3 awaitingPositionFromClient;
     @Shadow private int awaitingTeleport;
 
-    /** The boss practice's server is Hypixel's server, which never kicks or snaps back over this (the ADS mod has its own copy for its world). */
     private boolean ec$simServer() {
         if (this.player == null) return false;
         return SimServer.INSTANCE.getServer() != null && this.player.level().getServer() == SimServer.INSTANCE.getServer();

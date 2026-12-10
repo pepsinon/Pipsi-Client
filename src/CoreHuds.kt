@@ -7,18 +7,9 @@ import com.adm.clickgui.settings.impl.HudElement
 import com.adm.clickgui.settings.impl.drawAtHud
 import net.minecraft.client.gui.GuiGraphicsExtractor
 
-/**
- * Every HUD made through ADM's `Module.HUD`, by its setting. ADM draws HUDs through Compose and
- * has no per-element draw call to hook, so `HudElementMixin` wraps each HUD's draw
- * function as it is made ([Draw]). The wrapper is where two things step in, for ADM's own modules
- * without touching them:
- *  - Random Stuff's Hide Health/Mana Above %: ADM's Health HUD and Mana HUD draw nothing while the
- *    stat is above the threshold. The HUD editor (example = true) always draws them.
- *  - The ADM look: for ADM's two Splits HUDs [SplitsLook.render] draws instead.
- *  - P3 Sim practice: the P3 tick timers and Terminals Status' Term Info draw nothing ([PRACTICE_HIDDEN]).
- *  - POV Previews' Mod HUDs: the Dungeon Map isn't drawn over the views.
- * It is also what POV Previews calls to draw a kept HUD a second time, above the previews.
- */
+// HudElementMixin wraps every ADM Module.HUD draw (Compose has no per-element hook): wrap(block) then made(setting), paired via pending.
+// Gates (non-example only): HudPhases, Random Stuff Hide Health/Mana Above % (HealthMana), POV Previews Mod HUDs (PosePov),
+// P3 Sim practice (PRACTICE_HIDDEN). ADM's 2 Splits HUDs -> SplitsLook.render. redraw: POV Previews redraws kept HUDs above views.
 object CoreHuds {
 
     class Draw(private val block: (GuiGraphicsExtractor, Boolean) -> Pair<Int, Int>) : (GuiGraphicsExtractor, Boolean) -> Pair<Int, Int> {
@@ -27,6 +18,7 @@ object CoreHuds {
 
         override fun invoke(g: GuiGraphicsExtractor, example: Boolean): Pair<Int, Int> {
             val h = hud ?: return block(g, example)
+            if (!example && !com.engineerclient.hud.HudPhases.shows(h)) return 0 to 0
             if (!example && HealthMana.hidesCoreHud(h)) return 0 to 0
             if (!example && com.engineerclient.pov.PosePov.hidesHud(name)) return 0 to 0
             if (!example && name in PRACTICE_HIDDEN && com.engineerclient.p3sim.Practice.active && com.engineerclient.p3sim.P3Sim.inSim) return 0 to 0
@@ -34,19 +26,17 @@ object CoreHuds {
         }
     }
 
-    /** Hidden in P3 Sim practice: Term Info (Tick Timers' Section Time stays: the sim feeds it). */
+    // Tick Timers' Section Time not hidden: sim feeds it.
     private val PRACTICE_HIDDEN = setOf("Term Info")
 
     private val draws = HashMap<HUDSetting, Draw>()
     private val defaults = HashMap<HUDSetting, Triple<Int, Int, Float>>()
     private var pending: Draw? = null
 
-    /** `Module.HUD` is making a HUD from [block]: what it is given instead. */
     @JvmStatic
     fun wrap(block: (GuiGraphicsExtractor, Boolean) -> Pair<Int, Int>): (GuiGraphicsExtractor, Boolean) -> Pair<Int, Int> =
         Draw(block).also { pending = it }
 
-    /** ...and the setting it made from it. */
     @JvmStatic
     fun made(setting: HUDSetting) {
         defaults[setting] = Triple(setting.value.x, setting.value.y, setting.value.scale)
@@ -64,7 +54,6 @@ object CoreHuds {
         setting.value.scale = scale
     }
 
-    /** Draws [setting]'s HUD again where ADM puts it (not the editor's example). */
     fun redraw(g: GuiGraphicsExtractor, setting: HUDSetting) {
         val draw = draws[setting] ?: return
         g.drawAtHud(setting.value) { draw(this, false) }

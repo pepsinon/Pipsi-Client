@@ -28,7 +28,7 @@ object HypixelData {
     data class ProfilesData(
         val cause: String? = null,
         @SerializedName("profiles")
-        private val profileList: List<Profiles>? = emptyList(), // sent as null instead of empty sometimes
+        private val profileList: List<Profiles>? = emptyList(), // API sometimes sends null for empty
     ) {
         val profiles get() = profileList.orEmpty()
     }
@@ -42,7 +42,7 @@ object HypixelData {
 
     private val gson = GsonBuilder().registerTypeAdapter(Inventory::class.java, InventoryAdapter).create()
 
-    /** The first selected profile's [uuid] member, slimmed, read straight off the stream: other profiles, members and bags are skipped. */
+    // Streams first selected profile's [uuid] member; other profiles/members/bags skipped.
     internal fun readSelected(reader: JsonReader, uuid: String): Selected {
         var cause: String? = null
         var any = false
@@ -85,7 +85,7 @@ object HypixelData {
     private inline fun <T> JsonReader.nullOr(read: JsonReader.() -> T): T? =
         if (peek() == JsonToken.NULL) { nextNull(); null } else read()
 
-    // Only the ender chest (is the inventory API on) and the talisman bag (magical power) are ever read.
+    // Only read: ender chest (inventory API on?) + talisman bag (magical power).
     private object InventoryAdapter : TypeAdapter<Inventory>() {
         override fun write(out: JsonWriter, value: Inventory?) = throw UnsupportedOperationException()
 
@@ -146,7 +146,7 @@ object HypixelData {
 
         val inventoryApi get() = cachedInventoryApi ?: (inventory?.eChestContents?.data?.isNotEmpty() == true)
 
-        /** This member with magical power worked out and the inventory blobs dropped. */
+        // Computes magical power, drops inventory blobs.
         internal fun slim(): MemberData {
             val mp = magicalPower
             val api = inventoryApi

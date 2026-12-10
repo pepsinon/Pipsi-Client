@@ -8,7 +8,7 @@ import net.minecraft.client.gui.screens.Screen
 import kotlin.math.floor
 import kotlin.math.min
 
-/** The Noamm and Soshimee solver looks: both on the terminal's own grid (Numbers 2x5), drawn from each handler's looks. */
+// Noamm + Soshimee solver looks, on terminal's own grid (Numbers 2x5), from each handler's looks.
 internal object TermStyles {
     private const val SLOT = 16f
 
@@ -21,7 +21,7 @@ internal object TermStyles {
         TerminalTypes.MELODY -> "Melody"
     }
 
-    /** Top row, left column, rows, columns; melody is its three lanes and the button column. */
+    // top row, left col, rows, cols; melody = 3 lanes + button column.
     private fun bounds(t: TerminalHandler) = if (t.type == TerminalTypes.MELODY) intArrayOf(1, 1, 3, 7) else t.type.layout
 
     private class Grid(val x: Float, val y: Float, val scale: Float, val pitch: Float, val b: IntArray) {
@@ -30,7 +30,7 @@ internal object TermStyles {
         fun slotX(slot: Int) = (slot % 9 - b[1]) * pitch
         fun slotY(slot: Int) = (slot / 9 - b[0]) * pitch
 
-        /** Noamm counts the gap after a slot as part of it. */
+        // Noamm: gap after slot belongs to it.
         fun slotAt(mx: Double, my: Double): Int {
             val bx = (mx - x) / scale
             val by = (my - y) / scale
@@ -45,7 +45,7 @@ internal object TermStyles {
     private fun grid(screen: Screen, t: TerminalHandler): Grid {
         val b = bounds(t)
         return if (Terminals.style == Terminals.Style.NOAMM) {
-            // Noamm lays out on a 960x540 reference screen at 3x.
+            // Noamm layout: 960x540 reference screen at 3x.
             val scale = min(screen.width / 960f, screen.height / 540f) * 3f * Terminals.noammScale
             val pitch = SLOT + Terminals.noammGap
             val w = b[3] * pitch - Terminals.noammGap
@@ -61,7 +61,6 @@ internal object TermStyles {
 
     fun slotAt(screen: Screen, t: TerminalHandler, mx: Double, my: Double) = grid(screen, t).slotAt(mx, my)
 
-    /** Draws [t] and returns the slot under the mouse. */
     fun draw(g: GuiGraphicsExtractor, screen: Screen, t: TerminalHandler, mouseX: Int, mouseY: Int): Int {
         val grid = grid(screen, t)
         val hoveredNow = grid.slotAt(mouseX.toDouble(), mouseY.toDouble())
@@ -77,12 +76,12 @@ internal object TermStyles {
             if (Terminals.noammBorder.alpha > 0) border(g, -pad, -pad, grid.w + pad * 2, grid.h + pad * 2, Terminals.noammBorder.rgba)
         } else {
             rect(g, -2f, -2f, grid.w + 4f, grid.h + 4f, Terminals.backgroundColor.rgba)
-            if (Terminals.soshimeeTitle) g.text(mc.font, "§8[§bADM Terminal§8] §a${name(t.type)}", 0, -mc.font.lineHeight - 3, -1, true)
+            if (Terminals.soshimeeTitle) g.text(mc.font, "§8[§bADM§8] §a${name(t.type)}", 0, -mc.font.lineHeight - 3, -1, true)
         }
         if (t.ready || t.early) {
             if (t is MelodyHandler) melody(g, grid, t, noamm, hoveredNow)
             else {
-                val primary = if (Terminals.researchNextPopOut) TermSpeedAids.primaryFor(t, hoveredNow) else -1
+                val primary = if (Terminals.researchNextPopOut) TermSpeedAids.primaryFor(t) else -1
                 for (r in 0 until grid.b[2]) for (c in 0 until grid.b[3]) {
                     val slot = (grid.b[0] + r) * 9 + grid.b[1] + c
                     val look = t.look(slot) ?: continue
@@ -94,12 +93,11 @@ internal object TermStyles {
                         } else it
                         slot(g, x, y, SLOT, SLOT, drawColor, noamm)
                     }
-                    if (t is RubixHandler) TermSpeedAids.drawRubixAccent(g, look.kind, x, y, SLOT, SLOT)
                     if (slot == hoveredNow) TermSpeedAids.drawHoverOutline(g, x, y, SLOT, SLOT)
                     look.text?.let { centered(g, it, x + 8f, y + 8f - mc.font.lineHeight / 2f + if (noamm) 0f else 0.5f, TermSolver.textColorRgba(t, look.kind)) }
                 }
                 TermSpeedAids.drawPathOverlay(
-                    g, t, hoveredNow,
+                    g, t,
                     centerX = { s -> grid.slotX(s) + SLOT / 2f },
                     centerY = { s -> grid.slotY(s) + SLOT / 2f },
                 )
@@ -110,7 +108,6 @@ internal object TermStyles {
         return hoveredNow
     }
 
-    /** The answer column down all three lanes, the moving pane, and every button: this lane's green, the rest wrong. */
     private fun melody(g: GuiGraphicsExtractor, grid: Grid, t: MelodyHandler, noamm: Boolean, hoveredNow: Int) {
         if (t.column >= 0) slot(g, grid.slotX(9 + t.column % 9), 0f, SLOT, grid.h, Terminals.melodyColumn, noamm)
         if (t.pointer >= 0) slot(g, grid.slotX(t.pointer), grid.slotY(t.pointer), SLOT, SLOT, Terminals.melodyPointer, noamm)
@@ -168,7 +165,7 @@ internal object TermStyles {
         g.pose().popMatrix()
     }
 
-    // java.awt.Color's darker and brighter, alpha kept.
+    // = java.awt.Color darker/brighter, alpha kept.
     private fun darker(c: Int): Int {
         fun ch(v: Int) = (v * 0.7).toInt()
         return (c and 0xFF000000.toInt()) or (ch(c shr 16 and 255) shl 16) or (ch(c shr 8 and 255) shl 8) or ch(c and 255)

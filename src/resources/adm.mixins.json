@@ -25,9 +25,7 @@
     "mixins.MouseHandlerMixin",
     "mixins.MultiPlayerGameModeMixin",
     "mixins.ScreenEffectRendererMixin",
-    "mixins.ScreenMixin",
-    "mixins.ServerPackMixin",
-    "mixins.FontManagerMixin"
+    "mixins.ScreenMixin"
   ],
   "mixins": [
     "mixins.AbstractContainerMenuMixin",

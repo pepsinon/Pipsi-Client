@@ -21,6 +21,8 @@ import net.minecraft.util.FormattedCharSequence
 import net.minecraft.util.LightCoordsUtil
 import net.minecraft.world.phys.AABB
 import net.minecraft.world.phys.Vec3
+import org.joml.Matrix4f
+import org.joml.Quaternionfc
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
@@ -91,7 +93,7 @@ fun RenderExtractEvent.drawLine(points: Collection<Vec3>, rgba1: Int, rgba2: Int
     poseStack.popPose()
 }
 
-// Separate segments: coords holds x1 y1 z1 x2 y2 z2 for each, count is how many doubles are used.
+// coords: x1 y1 z1 x2 y2 z2 per segment; count = doubles used.
 fun RenderExtractEvent.drawSegments(coords: DoubleArray, count: Int, rgba: Int, depth: Boolean, thickness: Float = 3f) {
     if (count < 6) return
     val poseStack = cameraRelativePose()
@@ -113,14 +115,13 @@ fun RenderExtractEvent.drawWireFrameBox(aabb: AABB, rgba: Int, thickness: Float 
     wireFrameBox(aabb, rgba, rgba.isFullyOpaque(), thickness, depth)
 }
 
-// One-off boxes from every feature, drawn together once the frame's handlers are done.
+// drawFilledBox/drawWireFrameBox/drawStyledBox enqueue here; EventDispatcher flushes after all RenderExtractEvent handlers.
 private val frameBoxes = BoxBatch()
 
 @Suppress("UnusedReceiverParameter")
 private fun RenderExtractEvent.wireFrameBox(aabb: AABB, rgba: Int, opaque: Boolean, thickness: Float, depth: Boolean) =
     frameBoxes.add(aabb, rgba, opaque, depth, thickness, true)
 
-/** Draws the boxes the frame's handlers left with [drawFilledBox], [drawWireFrameBox] and [drawStyledBox]. */
 fun RenderExtractEvent.flushFrameBoxes() {
     if (frameBoxes.size == 0) return
     drawBoxes(frameBoxes)
@@ -157,7 +158,7 @@ fun RenderExtractEvent.drawStyledBox(
     }
 }
 
-/** Boxes gathered over a frame and drawn with [drawBoxes]: one submit per render type instead of one per box. */
+// One submit per render type per frame, not per box.
 class BoxBatch {
     internal var size = 0
         private set
@@ -191,6 +192,22 @@ class BoxBatch {
         size++
     }
 
+    internal fun addAll(other: BoxBatch) {
+        val addN = other.size
+        if (addN == 0) return
+        val needed = size + addN
+        if (needed > colors.size) {
+            var cap = colors.size
+            while (cap < needed) cap *= 2
+            bounds = bounds.copyOf(cap * 6); colors = colors.copyOf(cap); widths = widths.copyOf(cap); kinds = kinds.copyOf(cap)
+        }
+        System.arraycopy(other.bounds, 0, bounds, size * 6, addN * 6)
+        System.arraycopy(other.colors, 0, colors, size, addN)
+        System.arraycopy(other.widths, 0, widths, size, addN)
+        System.arraycopy(other.kinds, 0, kinds, size, addN)
+        size = needed
+    }
+
     internal companion object {
         const val KIND_OUTLINE = 1
         const val KIND_DEPTH = 2
@@ -214,10 +231,14 @@ class BoxBatch {
     }
 }
 
-/** Same vertices in the same order as drawing each box on its own; the batch can be cleared and refilled right after. */
+// Same vertex order as per-box drawing; batch reusable right after.
 fun RenderExtractEvent.drawBoxes(batch: BoxBatch) {
     val n = batch.size
     if (n == 0) return
+    if (batch !== frameBoxes) {
+        frameBoxes.addAll(batch)
+        return
+    }
     val bounds = batch.bounds.copyOf(n * 6)
     val colors = batch.colors.copyOf(n)
     val widths = batch.widths.copyOf(n)
@@ -247,7 +268,7 @@ fun RenderExtractEvent.drawBoxes(batch: BoxBatch) {
     poseStack.popPose()
 }
 
-fun RenderExtractEvent.drawBeaconBeam(position: BlockPos, color: Color) {
+fun RenderExtractEvent.drawBeaconBeam(position: BlockPos, color: Color, height: Int = BeaconRenderer.MAX_RENDER_Y) {
     val camera = mc.gameRenderer.mainCamera().position()
     val animationTime = (mc.level?.gameTime ?: 0L).mod(40L) +  mc.deltaTracker.getGameTimeDeltaPartialTick(false)
     val scale = if (mc.player?.isScoping == true) 1f else max(1f, camera.subtract(Vec3.atCenterOf(position)).horizontalDistance().toFloat() / 96f)
@@ -255,7 +276,7 @@ fun RenderExtractEvent.drawBeaconBeam(position: BlockPos, color: Color) {
     val poseStack = cameraRelativePose(Vec3.atLowerCornerOf(position))
     BeaconRenderer.submitBeaconBeam(
         poseStack, context.submitNodeCollector(), BeaconRenderer.BEAM_LOCATION, 1f,
-        animationTime, 0, BeaconRenderer.MAX_RENDER_Y, color.rgba,
+        animationTime, 0, height, color.rgba,
         BeaconRenderer.SOLID_BEAM_RADIUS * scale, BeaconRenderer.BEAM_GLOW_RADIUS * scale
     )
     poseStack.popPose()
@@ -266,7 +287,7 @@ private var visualOrderLanguage: Language? = null
 
 private fun visualOrder(text: String): FormattedCharSequence {
     val language = Language.getInstance()
-    // Changing texts (timers, distances) would otherwise grow it without bound.
+    // Cap: changing texts (timers, distances) would grow cache unbounded.
     if (language !== visualOrderLanguage || visualOrders.size >= 512) {
         visualOrders.clear()
         visualOrderLanguage = language
@@ -277,8 +298,13 @@ private fun visualOrder(text: String): FormattedCharSequence {
 fun RenderExtractEvent.drawText(text: String, pos: Vec3, scale: Float, depth: Boolean) =
     drawText(visualOrder(text), pos, scale, depth)
 
+internal fun textPose(pose: Matrix4f, offset: Vec3, rotation: Quaternionfc, scale: Float): Matrix4f {
+    val s = scale * 0.025f
+    // z unscaled: font puts glyphs 0.03 before shadow; scaled down that's below depth precision -> z-fight.
+    return pose.translate(offset.x.toFloat(), offset.y.toFloat(), offset.z.toFloat()).rotate(rotation).scale(s, -s, 1f)
+}
+
 fun RenderExtractEvent.drawText(string: FormattedCharSequence, pos: Vec3, scale: Float, depth: Boolean) {
-    val scaleFactor = scale * 0.025f
     val displayMode = if (depth) Font.DisplayMode.POLYGON_OFFSET else Font.DisplayMode.SEE_THROUGH
     val x = -mc.font.width(string).toFloat() / 2f
     val camera = mc.gameRenderer.mainCamera()
@@ -286,11 +312,7 @@ fun RenderExtractEvent.drawText(string: FormattedCharSequence, pos: Vec3, scale:
 
     val poseStack = context.poseStack()
     poseStack.pushPose()
-    poseStack.last().pose()
-        .translate(pos.x.toFloat(), pos.y.toFloat(), pos.z.toFloat())
-        .translate(-cameraPos.x.toFloat(), -cameraPos.y.toFloat(), -cameraPos.z.toFloat())
-        .rotate(camera.rotation())
-        .scale(scaleFactor, -scaleFactor, scaleFactor)
+    textPose(poseStack.last().pose(), pos.subtract(cameraPos), camera.rotation(), scale)
 
     context.submitNodeCollector().submitText(poseStack, x, 0f, string, true, displayMode, LightCoordsUtil.FULL_BRIGHT, -1, 0, 0)
     poseStack.popPose()
@@ -431,7 +453,6 @@ object PrimitiveRenderer {
         vertex(minX, maxY, minZ)
     }
 
-    /** From (ax, ay, az) to (bx, by, bz). */
     fun renderSegment(
         pose: PoseStack.Pose,
         buffer: VertexConsumer,

@@ -18,11 +18,7 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.phys.Vec3;
 
-/**
- * Lightweight fast path for invisible custom-named ArmorStand holograms with empty equipment.
- * Skips {@code ArmorStandRenderer.extractRenderState}, {@code HumanoidMobRenderer} layer prep,
- * {@code ArmorStandRenderer.submit}, armor/head/hand layers, and shadow probes completely.
- */
+// Invisible custom-named ArmorStand w/ empty equipment: skips ArmorStandRenderer extract/submit, humanoid layers, shadow probes.
 public final class HologramFastPath {
    private static final EquipmentSlot[] EQUIPMENT_SLOTS = {
       EquipmentSlot.HEAD,
@@ -61,7 +57,7 @@ public final class HologramFastPath {
          && !stand.isRemoved()
          && !stand.isVehicle()
          && !SpatialVisibilityCache.isDisplayFireFast(stand)
-         && (alreadyCheckedEngineerHide || !com.engineerclient.culling.EntityVisibilityBridge.shouldHideByPepsi(stand));
+         && (alreadyCheckedEngineerHide || !com.engineerclient.culling.EntityVisibilityBridge.shouldHideByEngineerClient(stand));
    }
 
    public static boolean hasEmptyEquipment(ArmorStand stand) {

@@ -1,8 +1,8 @@
 package com.engineerclient.mappred
 
-/** The room names on the recorded F7/M7 maps on ADR (4494 complete maps, Sep-Oct 2026); the other floors' rooms are among them, with the same secrets. */
+// From 4494 complete F7/M7 maps on ADR (Sep-Oct 2026); other floors' rooms included w/ same secrets.
 object MapStats {
-    /** Name pools: the big normal shapes in [Shape] order, then normal 1x1s and the special types. */
+    // Pools: big normal shapes in Shape order, then normal 1x1s, then special types.
     const val POOL_1X1 = 5
     const val POOL_PUZZLE = 6
     const val POOL_TRAP = 7
@@ -13,12 +13,8 @@ object MapStats {
     const val POOL_ENTRANCE = 12
     const val POOLS = 13
 
-    /**
-     * Every room name on the recorded maps, with its pool, secrets and how many maps had it. A name comes up
-     * at most once a map, and within a pool about equally often (yellow's Default twice as often, New Trap
-     * twice Old Trap).
-     */
-    // 4494 complete F7/M7 maps: name, pool, secrets, times seen
+    // Name <=1/map; ~uniform within pool (except yellow Default 2x, New Trap 2x Old Trap).
+    // row: name, pool, secrets, maps seen
     val NAMES = listOf(
         RoomName("Bridges", 0, 6, 509),
         RoomName("Gold", 0, 1, 504),
@@ -162,11 +158,8 @@ object MapStats {
         RoomName("Entrance", 12, 0, 4494),
     )
 
-    /**
-     * How often a name comes up, for weighing names against each other: in a pool whose counts are no further apart than
-     * sampling noise (chi-square under its degrees of freedom plus three deviations), every name the pool's mean, so
-     * 912 maps to 903 doesn't pick one; a pool with real differences (1x1s, puzzles, trap, yellow) keeps its counts.
-     */
+    // Pool w/ spread within noise (chi-square < dof + 3 sd) -> pool mean (912 vs 903 not a pick); real-difference pools
+    // (1x1s, puzzles, trap, yellow) keep counts.
     fun rate(n: RoomName): Double = rates[n.name] ?: n.seen.toDouble()
 
     private val rates: Map<String, Double> by lazy {
@@ -182,10 +175,7 @@ object MapStats {
         out
     }
 
-    /**
-     * Each pool's average secrets over its names but [skip] (the names the map already has, the names the floor never
-     * has), each as often as it comes up; a pool [skip] empties keeps its average over every name.
-     */
+    // Per-pool avg secrets excl. skip (names on map / never on floor), weighted by rate; pool emptied by skip keeps all-name avg.
     fun meanSecrets(skip: Set<String> = emptySet()): DoubleArray = DoubleArray(POOLS) { p ->
         val left = NAMES.filter { it.pool == p && it.name !in skip }.ifEmpty { NAMES.filter { it.pool == p } }
         val seen = left.sumOf { it.seen.toDouble() }
@@ -193,5 +183,4 @@ object MapStats {
     }
 }
 
-/** A room name: its pool (MapStats.POOL_*), its secrets, and how many recorded maps had it. */
 class RoomName(val name: String, val pool: Int, val secrets: Int, val seen: Int)

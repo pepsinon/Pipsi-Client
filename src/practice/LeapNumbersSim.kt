@@ -3,10 +3,9 @@ package com.engineerclient.practice
 import com.engineerclient.EngineerClient
 import com.adm.utils.itemId
 
-/** SS Practice's keybind with Infinileap in your hand: /termsim inf ([InfNumbersSim]), the numbers that never ends. */
+// SS Practice keybind holding Infinileap -> /termsim inf ([InfNumbersSim]). Escape stops; false if not holding Infinileap or screen open.
 object LeapNumbersSim {
 
-    /** Opens /termsim inf; Escape to stop. False: not holding Infinileap (or a screen is open). */
     @JvmStatic
     fun open(): Boolean {
         val player = EngineerClient.mc.player ?: return false

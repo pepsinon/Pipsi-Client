@@ -3,6 +3,7 @@ package com.adm.features.impl.dungeon
 import com.adm.clickgui.settings.RenderableSetting.Companion.withDependency
 import com.adm.clickgui.settings.impl.BooleanSetting
 import com.adm.clickgui.settings.impl.ColorSetting
+import com.adm.events.BlockUpdateEvent
 import com.adm.events.EntityEvent
 import com.adm.events.LevelEvent
 import com.adm.events.RenderExtractEvent
@@ -19,11 +20,14 @@ import com.adm.features.impl.dungeon.map.tile.DungeonRoom
 import com.adm.features.impl.dungeon.map.tile.MapCheckmark
 import com.adm.features.impl.dungeon.map.tile.RoomType
 import com.adm.utils.Color
+import com.adm.utils.Color.Companion.multiplyAlphaRgba
 import com.adm.utils.Color.Companion.withAlpha
 import com.adm.utils.Colors
 import com.adm.utils.NameMemo
 import com.adm.utils.alert
+import com.adm.utils.render.BoxBatch
 import com.adm.utils.render.BoxStyle
+import com.adm.utils.render.drawBoxes
 import com.adm.utils.render.drawStyledBox
 import com.adm.utils.render.drawText
 import com.adm.utils.render.drawTracer
@@ -53,6 +57,7 @@ object DoorHighlight : Module(
     private val normalColor by ColorSetting("Normal Door Color", Color(0, 128, 128, 0.8f), true, desc = "Color for normal doors.").withDependency { normalDoors }
     private val doorLabels by BooleanSetting("Normal Door Labels", false, desc = "Names the room past each exit and its found/total secrets.").withDependency { normalDoors }
     private val doorTracer by BooleanSetting("Door Tracer", false, desc = "A line to the nearest door the party's key opens.")
+    private val alwaysTracer by BooleanSetting("Always Show Tracer", false, desc = "Also without a key: green = key, red = none.").withDependency { doorTracer }
     private val keyTracer by BooleanSetting("Key Tracer", false, desc = "A line to the key while you're in its room.")
     private val keyPickupTitle by BooleanSetting("Key Pickup Title", false, desc = "A title naming who picked up a key.")
 
@@ -63,7 +68,6 @@ object DoorHighlight : Module(
     private var bloodKey = false
     private var bloodOpened = false
 
-    /** The key stand on the ground and which key it is ([WITHER_KEY] or [BLOOD_KEY]). */
     private var keyStand: ArmorStand? = null
     private var keyName: String? = null
     private val keyNames = NameMemo { name -> name.string.takeIf { it == WITHER_KEY || it == BLOOD_KEY } }
@@ -77,6 +81,14 @@ object DoorHighlight : Module(
     private class Label(val found: Int?, val text: String)
     private val labels = IdentityHashMap<DungeonRoom, Label>()
     private val scannedDoors = LongOpenHashSet()
+    // Cached per-door lock state updated on block/room/key changes so RenderExtractEvent performs 0 chunk reads & 0 AABB allocs.
+    private val doorLocks = Long2ObjectOpenHashMap<Any>()
+    private val UNLOCKED = Any()
+    private var locksDirty = true
+    private val doorBatch = BoxBatch()
+    private var doorBatchKey = Long.MIN_VALUE
+    private var lastDoorCount = -1
+    private var lastPredictedCount = -1
 
     private var links: Map<DungeonRoom, Set<DungeonRoom>> = emptyMap()
     private val exits = ArrayList<DungeonDoor>()
@@ -99,25 +111,48 @@ object DoorHighlight : Module(
             if (announceKeySpawn) alert("§${if (name == WITHER_KEY) '8' else 'c'}$name§7 spawned!")
         }
 
+        on<BlockUpdateEvent> {
+            if (DungeonUtils.inClear && pos.y in 68..72) locksDirty = true
+        }
+
         on<TickEvent.End> {
-            if (normalDoors && DungeonUtils.inClear) findExits()
+            if (!DungeonUtils.inClear) return@on
+            val dCount = DungeonScan.doors.size
+            val pCount = if (predictedDoors) MapPrediction.certainDoors().size else 0
+            if (dCount != lastDoorCount || pCount != lastPredictedCount) {
+                lastDoorCount = dCount
+                lastPredictedCount = pCount
+                locksDirty = true
+            }
+            if (normalDoors) findExits()
         }
 
         on<RenderExtractEvent> {
             if (!DungeonUtils.inClear) return@on
             val style = DoorOutline.style(BoxStyle.FILLED_OUTLINE)
-
-            scannedDoors.clear()
-            for (door in DungeonScan.doors.values) {
-                scannedDoors.add(spot(door))
-                lock(door)?.let { drawStyledBox(boxOf(door), lockedColor(it), style, false) }
+            val batchKey = (witherKeys.toLong() shl 32) xor
+                ((if (bloodKey) 1L else 0L) shl 28) xor
+                ((if (bloodOpened) 1L else 0L) shl 27) xor
+                ((if (predictedDoors) 1L else 0L) shl 26) xor
+                (style.ordinal.toLong() shl 22) xor
+                (doorHighlightColor.rgba.toLong() shl 1) xor
+                openableColor.rgba.toLong()
+            if (locksDirty || batchKey != doorBatchKey) {
+                doorBatch.clear()
+                scannedDoors.clear()
+                for (door in DungeonScan.doors.values) {
+                    scannedDoors.add(spot(door))
+                    lock(door)?.let { addBatchStyledBox(doorBatch, boxOf(door), lockedColor(it), style) }
+                }
+                if (predictedDoors) for (door in MapPrediction.certainDoors()) {
+                    if (!scannedDoors.contains(spot(door))) lock(door)?.let { addBatchStyledBox(doorBatch, boxOf(door), lockedColor(it), style) }
+                }
+                doorBatchKey = batchKey
             }
-            if (predictedDoors) for (door in MapPrediction.certainDoors()) {
-                if (!scannedDoors.contains(spot(door))) lock(door)?.let { drawStyledBox(boxOf(door), lockedColor(it), style, false) }
-            }
+            if (doorBatch.size > 0) drawBoxes(doorBatch)
 
             if (normalDoors) drawNormalDoors()
-            if (doorTracer && (witherKeys > 0 || bloodKey)) traceDoor()
+            if (doorTracer && (alwaysTracer || witherKeys > 0 || bloodKey)) traceDoor()
 
             val stand = keyStand ?: return@on
             if (!stand.isAlive) {
@@ -142,6 +177,12 @@ object DoorHighlight : Module(
             bloodOpened = false
             doorBoxes.clear()
             doorCenters.clear()
+            doorLocks.clear()
+            locksDirty = true
+            doorBatch.clear()
+            doorBatchKey = Long.MIN_VALUE
+            lastDoorCount = -1
+            lastPredictedCount = -1
             labels.clear()
             links = emptyMap()
             exits.clear()
@@ -152,7 +193,7 @@ object DoorHighlight : Module(
 
     private var lastWitherKey = 0L
 
-    // both pickup lines can arrive for the same key
+    // Both pickup lines can arrive for one key.
     private fun witherKey() {
         val now = System.currentTimeMillis()
         if (now - lastWitherKey > 1000) witherKeys++
@@ -166,7 +207,10 @@ object DoorHighlight : Module(
                 witherKey()
                 pickedUp(witherKeyObtainRegex, message, "§8$WITHER_KEY")
             }
-            message.endsWith(" opened a WITHER door!") && witherDoorOpenRegex.matches(message) -> witherKeys = (witherKeys - 1).coerceAtLeast(0)
+            message.endsWith(" opened a WITHER door!") && witherDoorOpenRegex.matches(message) -> {
+                witherKeys = (witherKeys - 1).coerceAtLeast(0)
+                locksDirty = true
+            }
             message == "A Blood Key was picked up!" -> bloodKey = true
             message.endsWith(" has obtained Blood Key!") && bloodKeyObtainRegex.matches(message) -> {
                 bloodKey = true
@@ -175,6 +219,7 @@ object DoorHighlight : Module(
             message == "The BLOOD DOOR has been opened!" -> {
                 bloodKey = false
                 bloodOpened = true
+                locksDirty = true
             }
         }
     }
@@ -192,24 +237,26 @@ object DoorHighlight : Module(
         return roomAt(row * 6 + col)
     }
 
-    private fun openable(door: DungeonDoor): Boolean = lock(door)?.let(::hasKey) == true
+    private fun traceable(door: DungeonDoor): DoorType? = lock(door)?.takeIf { alwaysTracer || hasKey(it) }
 
     private fun RenderExtractEvent.traceDoor() {
         val player = mc.player ?: return
         var best: DungeonDoor? = null
+        var bestLock: DoorType? = null
         var bestDist = Double.MAX_VALUE
         for (door in DungeonScan.doors.values) {
-            if (!openable(door)) continue
+            val lock = traceable(door) ?: continue
             val d = player.distanceToSqr(door.worldX + 0.5, 70.0, door.worldZ + 0.5)
-            if (d < bestDist) { bestDist = d; best = door }
+            if (d < bestDist) { bestDist = d; best = door; bestLock = lock }
         }
         if (predictedDoors) for (door in MapPrediction.certainDoors()) {
-            if (scannedDoors.contains(spot(door)) || !openable(door)) continue
+            if (scannedDoors.contains(spot(door))) continue
+            val lock = traceable(door) ?: continue
             val d = player.distanceToSqr(door.worldX + 0.5, 70.0, door.worldZ + 0.5)
-            if (d < bestDist) { bestDist = d; best = door }
+            if (d < bestDist) { bestDist = d; best = door; bestLock = lock }
         }
         val door = best ?: return
-        drawTracer(centerOf(door), openableColor, false)
+        drawTracer(centerOf(door), lockedColor(bestLock ?: return), false)
     }
 
     private fun centerOf(door: DungeonDoor): Vec3 {
@@ -230,8 +277,31 @@ object DoorHighlight : Module(
         return text
     }
 
-    private fun lock(door: DungeonDoor): DoorType? =
-        mc.level?.let { DoorScan.lock(it, door) }?.takeIf { it != DoorType.Blood || !bloodOpened }
+    private fun addBatchStyledBox(batch: BoxBatch, aabb: AABB, color: Color, style: BoxStyle) {
+        when (style) {
+            BoxStyle.FILLED -> batch.filled(aabb, color, depth = false)
+            BoxStyle.OUTLINE -> batch.outline(aabb, color, depth = false)
+            BoxStyle.FILLED_OUTLINE -> {
+                batch.filled(aabb.inflate(0.00005), color.multiplyAlphaRgba(0.5f), depth = false)
+                batch.outline(aabb, color, depth = false)
+            }
+        }
+    }
+
+    private fun lock(door: DungeonDoor): DoorType? {
+        if (locksDirty) {
+            doorLocks.clear()
+            locksDirty = false
+        }
+        val key = spot(door)
+        val cached = doorLocks.get(key)
+        if (cached != null) {
+            return (cached as? DoorType)?.takeIf { it != DoorType.Blood || !bloodOpened }
+        }
+        val computed = mc.level?.let { DoorScan.lock(it, door) }
+        doorLocks.put(key, computed ?: UNLOCKED)
+        return computed
+    }
 
     private fun hasKey(lock: DoorType): Boolean = if (lock == DoorType.Wither) witherKeys > 0 else bloodKey
 
@@ -249,7 +319,7 @@ object DoorHighlight : Module(
 
     private fun roomAt(tile: Int): DungeonRoom? = DungeonScan.tiles.getOrNull(tile)?.room
 
-    // The doors out of your room worth showing, worked out again only when the doors, your room or a checkmark change.
+    // Recomputed only on door/room/checkmark change.
     private fun findExits() {
         val here = DungeonUtils.currentRoom
         val graph = DoorGraph.links()
@@ -287,7 +357,7 @@ object DoorHighlight : Module(
         }
     }
 
-    /** A room is worth going through while it, or a room only reachable past it, isn't green. */
+    // True while room or any room reachable only past it isn't green.
     private fun leadsSomewhere(room: DungeonRoom): Boolean {
         if (room.type == RoomType.ENTRANCE) return false
         if (room.checkmark != MapCheckmark.GREEN) return true

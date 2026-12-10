@@ -14,20 +14,8 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/**
- * The other half of Terminals' Hide Numbers' Numbers: the stack count vanilla draws in a slot's corner.
- *
- * In the numbers terminal the 1-10 are the panes' stack sizes, so any slot left to vanilla shows its
- * number whatever ADM does. ADM's own render type takes every terminal slot off vanilla, but the
- * Normal one only takes the slots still in the solution - the ones already clicked come through
- * here, numbers and all. Dropping the decorations for those slots leaves the pane itself alone:
- * terminal panes carry no durability bar and no cooldown, so the count is all that goes.
- *
- * The slot is remembered on the way into the method rather than read off the redirect, because the
- * call being redirected is handed the position and the stack but not the slot they came from. The
- * GUI is drawn on one thread and the field is written immediately before every redirected call, so
- * it is never read stale.
- */
+// Hide Numbers part 2: numbers terminal's 1-10 are stack sizes; ADM Normal render type leaves clicked slots to vanilla ->
+// drop their count decoration (panes have no durability/cooldown). Slot captured at method entry (redirect lacks it); single-thread, never stale.
 @Mixin(AbstractContainerScreen.class)
 public class TerminalNumberMixin {
 
@@ -51,7 +39,7 @@ public class TerminalNumberMixin {
             Slot slot = ec$slot;
             if (slot != null && Terminals.hidesTerminalNumber(slot)) return;
         } catch (Throwable t) {
-            // never cost someone their inventory counts over this
+            // never lose inventory counts over this
         }
         String text = countText;
         try {

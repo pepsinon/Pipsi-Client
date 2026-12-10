@@ -28,11 +28,11 @@ object ChatCommands : Module(
     name = "Chat Commands",
     description = "Adds various chat commands (boop, kick, coinFlip, 8ball, etc..)."
 ) {
-    private val chatEmotes by BooleanSetting("Chat Emotes", false, desc = "Replaces chat emotes with their corresponding emojis.").hide()
+    private val chatEmotes by BooleanSetting("Chat Emotes", false, desc = "Replaces chat emotes with their corresponding emojis.")
     private val partyChatCommands by BooleanSetting("Party Commands", true, "Enables party chat commands.")
-    private val guildChatCommands by BooleanSetting("Guild Commands", false, "Enables guild chat commands.").hide()
-    private val privateChatCommands by BooleanSetting("Private Commands", true, "Enables private chat commands.").hide()
-    private val coopChatCommands by BooleanSetting("Co-op Commands", true, "Enables co-op chat commands.").hide()
+    private val guildChatCommands by BooleanSetting("Guild Commands", false, "Enables guild chat commands.")
+    private val privateChatCommands by BooleanSetting("Private Commands", true, "Enables private chat commands.")
+    private val coopChatCommands by BooleanSetting("Co-op Commands", true, "Enables co-op chat commands.")
     private val delay by NumberSetting("Delay", 6, 0..20, 1,"Delay before executing the command. If your getting 'Woah slow down' messages, try increasing this.")
     
     private val showSettings by DropdownSetting("Show Settings", desc = "Toggles which chat commands are enabled.")
@@ -167,8 +167,6 @@ object ChatCommands : Module(
             "location" -> if (location) channelMessage("Current Location: ${LocationUtils.currentArea.displayName}", name, channel)
             "holding" -> if (holding) channelMessage("Holding: ${mc.player?.mainHandItem?.hoverName?.string?.noControlCodes ?: "Nothing :("}", name, channel)
 
-            // party commands
-
             "warp", "w" ->
                 if (channel == ChatChannel.PARTY && partyWarp && PartyUtils.isLeader()) sendCommand("party warp")
 
@@ -216,15 +214,13 @@ object ChatCommands : Module(
             }
 
             "reinv", "reinvite" -> {
-                // From a DM only as leader: it's how someone who left asks to be invited back.
+                // DM only as leader: lets someone who left ask for reinvite
                 if (!reinvite || !(channel == ChatChannel.PARTY || channel == ChatChannel.PRIVATE && PartyUtils.isLeader())) return
                 modMessage("§aReinviting §6$name §ain 5 seconds...")
                 schedule(100) {
                     sendCommand("p invite $name")
                 }
             }
-
-            // private commands
 
             "invite", "inv" -> if (invite && channel == ChatChannel.PRIVATE) {
                 if (autoConfirm) return sendCommand("p invite $name")

@@ -19,11 +19,11 @@ import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents
 object Refill : Module(
     name = "Refill",
     category = Category.DUNGEON,
-    description = "/pepsi refill tops up the items picked here from your sacks; /pepsi ep, sl, sb, ij, dd, tap, twap one at a time.",
+    description = "/adm refill tops up the items picked here from your sacks; /adm ep, sl, sb, ij, dd, tap, twap one at a time.",
     key = null,
 ) {
     private class Item(val command: String, val name: String, val id: String, val sack: String, val max: Int, on: Boolean) {
-        val enabled = BooleanSetting("Refill $name", on, desc = "/pepsi refill tops up your $name.")
+        val enabled = BooleanSetting("Refill $name", on, desc = "/adm refill tops up your $name.")
         val amount = NumberSetting("$name Amount", max, 1..max, 1, desc = "How many $name to have.").withDependency { enabled.value }
     }
 
@@ -37,7 +37,7 @@ object Refill : Module(
         Item("twap", "Twilight Arrow Poison", "TWILIGHT_ARROW_POISON", "twilight_arrow_poison", 64, false),
     )
 
-    /** Hypixel drops a /gfs sent too soon after another: one at a time, the next once the last is answered. */
+    // Hypixel drops /gfs sent too soon after another -> one at a time, next after last answered.
     private const val GAP = 10
     private const val TIMEOUT = 40
     private class Pending(val item: Item, val amount: Int, var tries: Int = 0)
@@ -50,7 +50,7 @@ object Refill : Module(
     init {
         for (i in items) { registerSetting(i.enabled); registerSetting(i.amount) }
 
-        ClientTickEvents.END_CLIENT_TICK.register { if (enabled) tick() else { queue.clear(); sent = null } }
+        ClientTickEvents.END_CLIENT_TICK.register { if (enabled) tick() }
         ClientReceiveMessageEvents.GAME.register { message, overlay ->
             val p = sent
             if (!enabled || overlay || p == null) return@register
@@ -76,7 +76,13 @@ object Refill : Module(
                 dispatcher.register(root)
             }
         }
-        EngineerClient.HELP += "§f /pepsi refill§7 — top up your Refill items; §f/pepsi ep§7, §fsl§7, §fsb§7, §fij§7, §fdd§7, §ftap§7, §ftwap§7 [amount]"
+        EngineerClient.HELP += "§f /adm refill§7 — top up your Refill items; §f/adm ep§7, §fsl§7, §fsb§7, §fij§7, §fdd§7, §ftap§7, §ftwap§7 [amount]"
+    }
+
+    override fun onDisable() {
+        super.onDisable()
+        queue.clear()
+        sent = null
     }
 
     private fun off(): Boolean {
@@ -93,7 +99,7 @@ object Refill : Module(
 
     private fun tick() {
         if (wait > 0) { wait--; return }
-        // no answer: sent again (what's missing is counted afresh), once
+        // no answer: resend once (missing recounted)
         sent?.let { if (it.tries < 2) queue.addFirst(it); sent = null }
         while (true) {
             val p = queue.removeFirstOrNull() ?: return
@@ -112,7 +118,6 @@ object Refill : Module(
         return have
     }
 
-    /** Queues a top-up for what's missing; false if nothing is. */
     private fun refill(item: Item, amount: Int, say: Boolean): Boolean {
         if (say && off()) return false
         val have = have(item)

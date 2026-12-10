@@ -33,7 +33,6 @@ object DungeonWaypointConfig {
         null
     }
 
-    /** [source] is a pack string, a link to one, or null for [clipboard]; a link that can't be fetched also falls back to [clipboard]. */
     suspend fun decodeWaypoints(source: String?, clipboard: String): MutableMap<String, MutableList<DungeonWaypoint>>? {
         val raw = (if (source == null) null else if (source.startsWith("https://")) WebUtils.fetchString(source).getOrNull() else source) ?: clipboard
         val input = raw.trim().trim { it == '\n' }
@@ -65,7 +64,7 @@ object DungeonWaypointConfig {
         }
     }
 
-    // Older saves used intermediary and legacy field names for the box corners.
+    // Old saves: intermediary/legacy field names for box corners.
     private val boxKeys = arrayOf(
         arrayOf("minX", "minY", "minZ", "maxX", "maxY", "maxZ"),
         arrayOf("field_1323", "field_1322", "field_1321", "field_1320", "field_1325", "field_1324"),

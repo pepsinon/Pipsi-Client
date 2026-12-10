@@ -26,22 +26,17 @@ import net.minecraft.network.chat.HoverEvent
 import net.minecraft.network.protocol.game.ClientboundSystemChatPacket
 import java.util.concurrent.ConcurrentHashMap
 
-/**
- * Clear Info's Clear Breakdown, at the end of every run and below Extra Stats: each player's secrets this run from the Hypixel
- * API ([Mode.TOTALS]), or with the rooms they cleared and where their secrets were ([Mode.FULL], from [RoomTracker]).
- * Your own count is the stats box's when Hypixel shows it.
- */
+// end-of-run post: per-player run secrets from Hypixel API (TOTALS) or + rooms/secret spots (FULL, RoomTracker); own count from stats box when shown
 object ClearBreakdown {
     enum class Mode(private val label: String) { TOTALS("Secret Totals"), FULL("Full Breakdown"); override fun toString() = label }
 
     class Member(val name: String, val clazz: DungeonClass)
 
-    /** Boss lookups, so the post never waits on the API: the first this long into the boss, then one every [POLL_MS]. */
+    // polled during boss (first at FIRST_POLL_MS, then POLL_MS) so post never waits on API
     private const val FIRST_POLL_MS = 15_000L
     private const val POLL_MS = 30_000L
-    /** The longest a post waits on Extra Stats and on lookups the boss didn't get to. */
     private const val END_WAIT_MS = 5_000L
-    /** A run with no boss ends with the API behind: a total that hasn't moved is asked again after this. */
+    // bossless run: API lags end -> re-ask unmoved total after this
     private const val LAGGED_RETRY_MS = 3_000L
 
     private const val MORT = "[NPC] Mort: Here, I found this map when I first entered the dungeon."
@@ -49,7 +44,7 @@ object ClearBreakdown {
     private val ownLine = Regex("^\\s*Secrets Found: (\\d+)$")
     private val deathLine = Regex("☠ (\\w{1,16}) (.+) and became a ghost\\.$")
 
-    /** One run's state, fresh each run: a late API answer lands in its own run's. */
+    // fresh per run: late API answer lands in own run
     private class Run {
         val members = LinkedHashMap<String, Member>()
         val before = ConcurrentHashMap<String, Long>()
@@ -58,7 +53,6 @@ object ClearBreakdown {
         @Volatile var own: Int? = null
         var nextPollMs = 0L
         var inBoss = false
-        // Set when the run ends.
         var endMs = 0L
         var summaries = 0
         @Volatile var totalsIn = false
@@ -70,7 +64,6 @@ object ClearBreakdown {
     private var ending: Run? = null
     private var tickCount = 0
 
-    /** A run is being tracked: from Mort until its end line or a world change. */
     @Volatile var active = false
         private set(value) {
             if (field == value) return
@@ -83,10 +76,10 @@ object ClearBreakdown {
     val roster: Map<String, Member> get() = run?.members ?: emptyMap()
 
     init {
-        // A run that just ended still posts after its world goes.
+        // just-ended run still posts after world unload
         on<LevelEvent.Load> { EngineerClient.safely("clear breakdown reset") { val e = ending; reset(); ending = e } }
 
-        // Off the network, as Splits takes it: a chat cleaner can't hide the run's lines.
+        // read from network like Splits: chat cleaners can't hide run lines
         onReceive<ClientboundSystemChatPacket>(priority = 1000, ignoreCancelled = true) {
             if (overlay || !DungeonUtils.inDungeons) return@onReceive
             val text = it.chatText
@@ -126,7 +119,6 @@ object ClearBreakdown {
         else if (active && endLine.containsMatchIn(text)) end(r)
     }
 
-    /** Someone in the run: a line at the end, and their lifetime secrets now. */
     private fun join(r: Run, name: String, clazz: DungeonClass) {
         if (name in r.members) return
         r.members[name] = Member(name, clazz)
@@ -136,7 +128,7 @@ object ClearBreakdown {
     private fun tick() {
         val r = run
         if (active && r != null && DungeonUtils.inDungeons) {
-            // Teammates the tab list hadn't listed yet at Mort.
+            // teammates tab list lacked at Mort
             if (++tickCount % 20 == 0) for (p in DungeonUtils.dungeonTeammates) join(r, p.name, p.clazz)
             if (DungeonUtils.inBoss) pollTotals(r)
         }
@@ -158,7 +150,6 @@ object ClearBreakdown {
         for (name in r.members.keys) AdmMod.scope.launch { RequestUtils.pullSecrets(name).onSuccess { r.latest[name] = it } }
     }
 
-    /** The run is over, won or not: the rest of the totals are asked for while Extra Stats comes in. */
     private fun end(r: Run) {
         active = false
         r.clears = RoomTracker.clears; r.secrets = RoomTracker.secrets

@@ -43,35 +43,15 @@ inline val String?.noControlCodes: String
         return String(out, 0, outPos)
     }
 
-/**
- * Checks if the current string contains at least one of the specified strings.
- *
- * @param options List of strings to check.
- * @param ignoreCase If comparison should be case-sensitive or not.
- * @return `true` if the string contains at least one of the specified options, otherwise `false`.
- */
 fun String.containsOneOf(vararg options: String, ignoreCase: Boolean = false): Boolean =
     containsOneOf(options.toList(), ignoreCase)
 
-/**
- * Checks if the current string contains at least one of the specified strings.
- *
- * @param options List of strings to check.
- * @param ignoreCase If comparison should be case-sensitive or not.
- * @return `true` if the string contains at least one of the specified options, otherwise `false`.
- */
 fun String.containsOneOf(options: Collection<String>, ignoreCase: Boolean = false): Boolean =
     options.any { this.contains(it, ignoreCase) }
 
 fun String.startsWithOneOf(vararg options: String, ignoreCase: Boolean = false): Boolean =
     options.any { this.startsWith(it, ignoreCase) }
 
-/**
- * Checks if the current object is equal to at least one of the specified objects.
- *
- * @param options List of other objects to check.
- * @return `true` if the object is equal to one of the specified objects.
- */
 fun Any?.equalsOneOf(vararg options: Any?): Boolean =
     options.any { this == it }
 
@@ -113,7 +93,7 @@ fun String.capitalizeWords(): String = split(" ").joinToString(" ") { word ->
 fun Number.toFixed(decimals: Int = 2): String =
     "%.${decimals}f".format(Locale.US, this)
 
-/** Remembers the last few texts [format] made, for HUD text drawn every frame from values that change per tick. Render thread only. */
+// ring cache of last few format() results; HUD text redrawn every frame from per-tick values. Render thread only.
 class FormatCache(size: Int = 4, private val format: (Double) -> String) {
     private val keys = LongArray(size)
     private val texts = arrayOfNulls<String>(size)
@@ -201,12 +181,12 @@ fun formatNumber(numStr: String): String {
     }
 }
 
-fun Module.createSoundSettings(name: String, default: String, dependencies: () -> Boolean): () -> Triple<String, Float, Float> {
+fun Module.createSoundSettings(name: String, default: String, maxVolume: Double = 1.0, dependencies: () -> Boolean): () -> Triple<String, Float, Float> {
     val customSound = +StringSetting(name, default, desc = "Name of a custom sound to play.", length = 64, placeholder = "entity.experience_orb.pickup").withDependency { dependencies() }
     val pitch = +NumberSetting("$name Pitch", 1f, 0.1..2.0, 0.01f, desc = "Pitch of the sound to play.").withDependency { dependencies() }
-    val volume = +NumberSetting("$name Volume", 1f, 0.1..1.0, 0.01f, desc = "Volume of the sound to play.").withDependency { dependencies() }
+    val volume = +NumberSetting("$name Volume", 1f, 0.1..maxVolume, 0.01f, desc = "Volume of the sound to play.").withDependency { dependencies() }
     val soundSettings = { Triple(customSound.value, volume.value, pitch.value) }
-    +ActionSetting("Play $name", desc = "Plays the selected sound.") { playSoundSettings(soundSettings()) }.withDependency { dependencies() }
+    +ActionSetting("Play $name", desc = "Plays the selected sound.") { playSoundSettings(soundSettings(), maxVolume > 1.0) }.withDependency { dependencies() }
     return soundSettings
 }
 

@@ -17,44 +17,6 @@ import net.minecraft.util.ARGB
 import kotlin.math.max
 import kotlin.math.min
 
-enum class GuiTheme {
-    PURPLE, BLUE, RED, GREEN, DARK
-}
-
-data class ThemeColors(
-    val background: Color,
-    val surface: Color,
-    val accent: Color,
-)
-
-private val THEME_COLORS: Map<GuiTheme, ThemeColors> = mapOf(
-    GuiTheme.PURPLE to ThemeColors(
-        background = Color(20, 0, 30),
-        surface = Color(35, 10, 50),
-        accent = Color(170, 0, 255),
-    ),
-    GuiTheme.BLUE to ThemeColors(
-        background = Color(8, 16, 30),
-        surface = Color(18, 32, 52),
-        accent = Color(45, 126, 255),
-    ),
-    GuiTheme.RED to ThemeColors(
-        background = Color(30, 8, 16),
-        surface = Color(52, 18, 32),
-        accent = Color(255, 60, 60),
-    ),
-    GuiTheme.GREEN to ThemeColors(
-        background = Color(8, 30, 16),
-        surface = Color(18, 52, 32),
-        accent = Color(60, 255, 60),
-    ),
-    GuiTheme.DARK to ThemeColors(
-        background = Color(8, 8, 8),
-        surface = Color(20, 20, 20),
-        accent = Color(200, 200, 200),
-    ),
-)
-
 object Theme {
     const val WIDTH = 140
     const val ROW = 21
@@ -62,37 +24,21 @@ object Theme {
     const val MODULE = 19
     const val DROPDOWN = 17
     const val PAD = 6
-    const val RADIUS = 0f
+    const val RADIUS = 5f
     const val CAP = 5
     const val INNER = WIDTH - PAD * 2
 
-    private var cachedTheme: GuiTheme? = null
-    private var cachedBackground: Color? = null
-    private var cachedSurface: Color? = null
-    private var cachedAccent: Color? = null
-
-    private fun refresh() {
-        val t = ClickGUIModule.guiTheme
-        if (cachedTheme == t) return
-        cachedTheme = t
-        val c = THEME_COLORS[t]!!
-        cachedBackground = c.background
-        cachedSurface = c.surface
-        cachedAccent = c.accent
-    }
-
-    val background: Color get() { refresh(); return cachedBackground!! }
-    val surface: Color get() { refresh(); return cachedSurface!! }
-    val accent: Color get() { refresh(); return cachedAccent!! }
+    val background: Color get() = Colors.gray26
+    val surface: Color get() = Colors.gray38
+    val accent: Color get() = ClickGUIModule.clickGUIColor
     val shadow = Color(0, 0, 0, 0.4f).rgba
     val muted = Colors.MINECRAFT_GRAY.rgba
     const val WHITE = -1
 }
 
 fun blend(from: Int, to: Int, t: Float): Int = if (t <= 0f) from else if (t >= 1f) to else ARGB.srgbLerp(t, from, to)
-fun Color.hoverTint(t: Float, factor: Float = 1.3f): Int = blend(rgba, brighter(factor).rgba, t)
+fun Color.hoverTint(t: Float, factor: Float = 1.3f): Int = if (t <= 0f) rgba else blend(rgba, brighter(factor).rgba, t)
 
-/** A 0..1 value that walks toward its target over [ms]; read once a frame. */
 class Anim(private val ms: Float, start: Boolean = false, private val easing: Easing = Easing.EASE_IN_OUT) {
     private var raw = if (start) 1f else 0f
     private var last = System.nanoTime()
@@ -111,7 +57,6 @@ class Anim(private val ms: Float, start: Boolean = false, private val easing: Ea
     }
 }
 
-/** Smoothly follows a number (scroll offsets, slider fills). */
 class Follow(var value: Float) {
     private var last = System.nanoTime()
     fun update(target: Float, rate: Float = 18f): Float {
@@ -129,10 +74,9 @@ class Rect(val x0: Int, val y0: Int, val x1: Int, val y1: Int) {
     fun intersect(o: Rect) = Rect(max(x0, o.x0), max(y0, o.y0), min(x1, o.x1), min(y1, o.y1))
 }
 
-/** Something clickable drawn this frame; the screen checks the newest first. */
+// screen checks newest first
 class Hit(val rect: Rect, val owner: Any?, val onPress: (button: Int, x: Double, y: Double) -> Boolean)
 
-/** One frame's drawing: the graphics, where the mouse is and what can be clicked. */
 class Ui(val g: GuiGraphicsExtractor, val mouseX: Double, val mouseY: Double, val hits: MutableList<Hit>) {
     private val clips = ArrayDeque<Rect>()
     var hoverEnabled = true
@@ -183,7 +127,6 @@ class Ui(val g: GuiGraphicsExtractor, val mouseX: Double, val mouseY: Double, va
     }
 }
 
-/** A one-line text box: typing, Backspace (Ctrl: all of it), Ctrl+V / Ctrl+C. */
 class TextField(
     var maxLength: Int,
     private val allowed: (Char) -> Boolean = { true },
@@ -225,7 +168,7 @@ class TextField(
         return true
     }
 
-    // What fits is measured again only when the text or the box changes.
+    // fit re-measured only when text or box changes
     private var fitFor: String? = null
     private var fitRoom = -1
     private var fitText = ""

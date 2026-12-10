@@ -61,7 +61,24 @@ object MelodyMessage : Module(
             }
         }
         (cell * 5 + 2 + captionWidth) to (cell * rows)
-    }.withStateHash { EngineerHudCache.tickWhile(melodies.isNotEmpty()) }
+    }.withStateHash(EngineerHudCache.oncePerTick { guiHash() })
+
+    // what the rows show; was redrawn every tick while any row existed
+    private fun guiHash(): Long {
+        if (melodies.isEmpty()) return 0L
+        val self = mc.user.name
+        var h = EngineerHudCache.mix(1L, showPlayer.ordinal)
+        for ((name, d) in melodies) {
+            if (name == self) continue
+            h = EngineerHudCache.mix(h, name.hashCode())
+            h = EngineerHudCache.mix(h, d.pane ?: -1)
+            h = EngineerHudCache.mix(h, d.purple ?: -1)
+            h = EngineerHudCache.mix(h, d.clay ?: -1)
+            h = EngineerHudCache.mix(h, if (d.chat) 1 else 0)
+            h = EngineerHudCache.mix(h, d.dungeonClass.ordinal)
+        }
+        return h
+    }
 
     private val showPlayer by SelectorSetting("Show Player", ShowPlayer.NONE, desc = "How player details should be rendered in the Melody GUI.")
 
@@ -70,10 +87,11 @@ object MelodyMessage : Module(
             val update = try { gson.fromJson(message, UpdateMessage::class.java) } catch (_: Exception) { return@onMessage }
             val name = update.username
             val clazz = DungeonUtils.dungeonTeammates.find { it.name == name }?.clazz ?: return@onMessage
-            // the link or the socket outranks a row from chat
+            // link/socket row outranks chat row
             val data = melodies[name]?.takeIf { !it.chat } ?: MelodyData(null, null, null, clazz).also { melodies[name] = it }
+            socketNames += name
             when (update.type) {
-                CLOSED -> melodies.remove(name)
+                CLOSED -> { melodies.remove(name); socketNames -= name }
                 CLAY -> data.clay = update.slot
                 PURPLE -> data.purple = update.slot
                 PANE -> data.pane = update.slot
@@ -82,6 +100,8 @@ object MelodyMessage : Module(
     }
 
     private val melodies = ConcurrentHashMap<String, MelodyData>()
+    // link/Odin-socket rows only: chat row can read 100% with melody already done
+    private val socketNames = ConcurrentHashMap.newKeySet<String>()
     private val sent = MelodyData(null, null, null, DungeonClass.EMPTY)
     private val preview = MelodyData(3, 1, 2, DungeonClass.ARCHER)
 
@@ -97,6 +117,7 @@ object MelodyMessage : Module(
                 CORE_OPENING -> {
                     melodyWebSocket.shutdown()
                     melodies.clear()
+            socketNames.clear()
                 }
                 GOLDOR_START -> LocationUtils.lobbyId?.let { melodyWebSocket.connect("${ClickGUIModule.webSocketUrl}$it") }
             }
@@ -109,6 +130,7 @@ object MelodyMessage : Module(
         on<LevelEvent.Load> {
             melodyWebSocket.shutdown()
             melodies.clear()
+            socketNames.clear()
             sent.clay = null
             sent.purple = null
             sent.pane = null
@@ -119,7 +141,7 @@ object MelodyMessage : Module(
         }
     }
 
-    /** A teammate's percent from party chat: their row, unless the link or the socket already gives one. */
+    // party-chat % -> row; ignored if link/socket already has teammate
     fun chatProgress(name: String, percent: Int) {
         val have = melodies[name]
         if (have != null && !have.chat) return
@@ -130,7 +152,6 @@ object MelodyMessage : Module(
         } else if ((have.clay ?: 1) < clay) have.clay = clay
     }
 
-    /** Teammates' melody from the link or Odin's socket, not party chat: how far through its four rows. */
     fun socketProgress(): Map<String, Double> {
         val self = mc.user.name
         val out = HashMap<String, Double>()
@@ -141,7 +162,15 @@ object MelodyMessage : Module(
         return out
     }
 
-    /** Takes out [name]'s chat row, or every chat row. */
+    // = socketProgress().isNotEmpty(), no map
+    fun hasSocketProgress(): Boolean {
+        val self = mc.user.name
+        for ((name, data) in melodies) if (data.clay != null && !data.chat && name != self) return true
+        return false
+    }
+
+    fun socketMelody(): Set<String> = socketNames
+
     fun chatDone(name: String? = null) {
         melodies.entries.removeIf { it.value.chat && (name == null || it.key.equals(name, true)) }
     }
@@ -230,7 +259,6 @@ object MelodyMessage : Module(
     private data class UpdateMessage(val username: String, val type: Int, val slot: Int)
 
     private data class MelodyData(var purple: Int?, var pane: Int?, var clay: Int?, val dungeonClass: DungeonClass) {
-        /** Only the clay is known, from party chat. */
         var chat = false
         var captionKey = -1
         var captionName: String? = null

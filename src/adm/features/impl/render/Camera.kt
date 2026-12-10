@@ -34,17 +34,17 @@ object Camera : Module(
     private val zoomFactor by NumberSetting("Zoom Factor", 4.0, 2.0..10.0, 0.5, desc = "How many times closer the zoom brings things.").withDependency { zoom }
     private val smoothZoom by BooleanSetting("Smooth Zoom", true, desc = "The zoom eases in and out instead of snapping.").withDependency { zoom }
     private val scrollZoom by BooleanSetting("Scroll To Zoom", true, desc = "While zoomed, the scroll wheel zooms further in and out instead of changing slots.").withDependency { zoom }
+    private val slowZoomTurn by BooleanSetting("Slow Movement", true, desc = "Mouse turns slower by the zoom, so aiming feels the same as unzoomed.").withDependency { zoom }
     private val cinematicZoom by BooleanSetting("Cinematic Camera", true, desc = "Cinematic camera while zoomed, as OptiFine does.").withDependency { zoom }
 
     private var wasFast = false
     private var zooming = false
     private var smoothBefore = false
 
-    // Entity data slot 6 is the pose.
     private const val POSE_ID = 6
 
     init {
-        // The one turned on last stays on.
+        // last-enabled one stays on
         SubscribeWhile.watch {
             if (instantSneak && fastSneak) { if (wasFast) fastSneak = false else instantSneak = false }
             wasFast = fastSneak
@@ -67,10 +67,19 @@ object Camera : Module(
         }
     }
 
+    override fun onDisable() {
+        super.onDisable()
+        if (zooming) {
+            zooming = false
+            mc.options.smoothCamera = smoothBefore
+            scrollMul = 1.0
+        }
+    }
+
     private var shownFactor = 1.0
     private var scrollMul = 1.0
 
-    /** A wheel step while zoomed; true when it was used for zoom (the hotbar then stays put). */
+    // true = wheel step consumed by zoom; hotbar doesn't scroll
     @JvmStatic fun onZoomScroll(amount: Double): Boolean {
         if (!zooming || !scrollZoom || amount == 0.0) return false
         val step = if (amount > 0) 1.25 else 0.8
@@ -79,7 +88,7 @@ object Camera : Module(
     }
     private var lastFrame = 0L
 
-    // Eases toward the target with a 60 ms time constant, once per frame.
+    // eases to target, 60 ms time const, once/frame
     @JvmStatic fun zoomFov(fov: Float): Float {
         val target = if (zooming) zoomFactor * scrollMul else 1.0
         val now = System.nanoTime()
@@ -89,6 +98,8 @@ object Camera : Module(
         if (kotlin.math.abs(shownFactor - target) < 1e-3) shownFactor = target
         return (fov / shownFactor).toFloat()
     }
+
+    @JvmStatic fun zoomTurnScale(): Double = if (slowZoomTurn && shownFactor > 1.0) 1.0 / shownFactor else 1.0
 
     @JvmStatic fun offsetBlocks(): Float = if (enabled) offset.toFloat() else 0f
     @JvmStatic fun instantSneak() = enabled && instantSneak

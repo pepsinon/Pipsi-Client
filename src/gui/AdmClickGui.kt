@@ -71,7 +71,6 @@ object AdmClickGui : Screen(Component.literal("ADM")) {
         tipY = y
     }
 
-    /** Opens the menu showing only [module], expanded. */
     fun open(module: Module) {
         solo = module
         mc.setScreenAndShow(this)
@@ -90,17 +89,23 @@ object AdmClickGui : Screen(Component.literal("ADM")) {
         else mutableListOf(Panel(one.name, listOf(view(one).also { it.expanded = true }), (vw - Theme.WIDTH) / 2, 20))
         for (p in panels) p.layout()
         tipShown = null
+        lastTextInputFocus = null
         focus(search)
         runCatching { SplitsLook.refreshPlaceholders() }
     }
 
+    private var lastTextInputFocus: Any? = null
+
     override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, partialTick: Float) {
-        // 26.3 only sends typed characters while text input is on.
-        (focus as? TextField)?.let { mc.textInputManager().startTextInput(it) }
+        // MC 26.3 sends typed chars only while text input on; only call on focus change.
+        if (focus !== lastTextInputFocus) {
+            lastTextInputFocus = focus
+            (focus as? TextField)?.let { mc.textInputManager().startTextInput(it) }
+        }
         val mx = mouseX / scale.toDouble()
         val my = mouseY / scale.toDouble()
-        hits.clear()
-        val ui = Ui(graphics, mx, my, hits)
+        val frameHits = ArrayList<Hit>()
+        val ui = Ui(graphics, mx, my, frameHits)
         val query = search.text.trim()
         val sx0 = vw / 2 - SEARCH_W / 2
         val sy0 = vh - SEARCH_BOTTOM
@@ -112,15 +117,18 @@ object AdmClickGui : Screen(Component.literal("ADM")) {
         graphics.pose().pushMatrix()
         graphics.pose().scale(scale, scale)
         val openMatches = query.isNotEmpty()
-        for (panel in panels) {
+        for (i in panels.indices) {
+            if (i > 0) graphics.nextStratum()
+            val panel = panels[i]
             ui.hoverEnabled = panel === top
             panel.draw(ui, vw, vh, query, openMatches)
         }
         ui.hoverEnabled = dragMove == null
-        search.draw(ui, sx0, sy0, sx0 + SEARCH_W, sy0 + SEARCH_H, "Search...", centered = true, radius = 0f)
-        ui.text("§lADM", 6, vh - 14, Theme.accent.rgba)
+        search.draw(ui, sx0, sy0, sx0 + SEARCH_W, sy0 + SEARCH_H, "Search...", centered = true, radius = 6f)
+        ui.text("§lADM", 6, vh - 14, ClickGUIModule.clickGUIColor.rgba)
         drawTooltip(ui)
         graphics.pose().popMatrix()
+        hits = frameHits
     }
 
     private fun drawTooltip(ui: Ui) {
@@ -143,7 +151,7 @@ object AdmClickGui : Screen(Component.literal("ADM")) {
     }
 
     override fun mouseClicked(event: MouseButtonEvent, doubleClick: Boolean): Boolean {
-        // A keybind waiting for its key takes any mouse button, wherever it's pressed.
+        // keybind awaiting key takes any mouse button anywhere
         (focus as? KeybindView)?.let { if (event.button() != InputConstants.MOUSE_BUTTON_LEFT) { it.bindMouse(event.button()); return true } }
         val x = event.x() / scale
         val y = event.y() / scale
@@ -202,7 +210,7 @@ object AdmClickGui : Screen(Component.literal("ADM")) {
             return true
         }
         if (hoveredView?.key(event, true) == true) {
-            // The same press still sends a character event, which must not reach the search box.
+            // same press also sends char event; must not reach search box
             swallowChar = true
             return true
         }

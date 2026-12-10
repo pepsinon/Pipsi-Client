@@ -51,7 +51,7 @@ object PositionalMessages : Module(
         mc.schedule { mc.gui.setScreen(PosMsgScreen(previous)) }
     }.withDependency { customOn }
 
-    /** A spot within [distance] of x y z, or with x2 y2 z2 the box between the corners. Delay in ms. */
+    // Sphere radius distance at xyz, or box xyz..x2y2z2 if set. delay ms.
     class PosMsg(
         var x: Double, var y: Double, var z: Double,
         var x2: Double? = null, var y2: Double? = null, var z2: Double? = null,
@@ -60,8 +60,15 @@ object PositionalMessages : Module(
     ) {
         val isBox get() = x2 != null && y2 != null && z2 != null
         fun box() = AABB(x, y, z, x2 ?: x, y2 ?: y, z2 ?: z)
-        fun contains(px: Double, py: Double, pz: Double) =
-            if (isBox) box().contains(px, py, pz) else Vec3(x, y, z).distanceTo(Vec3(px, py, pz)) <= (distance ?: 0.0)
+        // = box().contains / Vec3.distanceTo, without allocating (checked every tick)
+        fun contains(px: Double, py: Double, pz: Double): Boolean {
+            val bx = x2; val by = y2; val bz = z2
+            if (bx != null && by != null && bz != null) {
+                return px >= minOf(x, bx) && px < maxOf(x, bx) && py >= minOf(y, by) && py < maxOf(y, by) && pz >= minOf(z, bz) && pz < maxOf(z, bz)
+            }
+            val dx = x - px; val dy = y - py; val dz = z - pz
+            return kotlin.math.sqrt(dx * dx + dy * dy + dz * dz) <= (distance ?: 0.0)
+        }
     }
 
     val messages by ListSetting("Pos Messages", mutableListOf<PosMsg>())
@@ -77,7 +84,6 @@ object PositionalMessages : Module(
     private val colorCache = HashMap<String, Color>()
     private val HEX = Regex("^#?([A-Fa-f0-9]{6}|[A-Fa-f0-9]{8})$")
 
-    /** ARGB, or null for a name or hex this doesn't know. */
     fun parseColor(text: String): Int? {
         HEX.matchEntire(text.trim())?.let { m ->
             val hex = m.groupValues[1]
@@ -123,7 +129,7 @@ object PositionalMessages : Module(
         }
     }.withStateHash { if (locationAlerts && alertTicksLeft > 0) EngineerHudCache.mix(1L, System.identityHashCode(alert)) else 0L }
 
-    // Bit 0 of [phases] is "Storm or terminals", bit n is terminal section n.
+    // phases bit0 = Storm or terminals, bit n = section n.
     private class Place(val call: String, val box: AABB, val phases: Int, vararg val names: String) {
         var heard = true
         var said = true
@@ -167,7 +173,7 @@ object PositionalMessages : Module(
         for (p in PLACES) { p.heard = value; p.said = value }
     }
 
-    // The most specific name wins, so "high ee2" is High EE2 and not EE2.
+    // Most specific name wins ("high ee2" -> High EE2, not EE2).
     private fun placeIn(text: String): Place? {
         var best: Place? = null
         var bestLength = 0

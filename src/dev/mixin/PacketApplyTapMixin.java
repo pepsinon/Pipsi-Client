@@ -11,18 +11,10 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/**
- * Dungeon Recorder: when a queued server packet actually takes effect on the game thread
- * ({@link PacketFate}).
- *
- * PacketUtils.ensureRunningOnSameThread wraps each packet bound for the game thread in a
- * ListenerAndPacket (the constructor runs on the network thread, so it also tells channelRead0's
- * tracking the packet was queued, not lost), and PacketProcessor.processQueuedPackets calls handle()
- * on each in turn. handle() has one RETURN: reached after the packet was applied, after
- * shouldHandleMessage refused it (the "Ignoring packet due to disconnection" debug log) or after its
- * handler threw (onPacketError); the last two are caught on their way and mark the packet failed.
- * Every injection is optional (require = 0): if a target moves, the recorder only loses these lines.
- */
+// Dungeon Recorder: when a queued server packet takes effect on game thread (PacketFate). ensureRunningOnSameThread wraps it in ListenerAndPacket
+// (ctor on network thread -> also tells channelRead0 tracking it was queued, not lost); processQueuedPackets calls handle().
+// handle() has one RETURN: after applied, refused (shouldHandleMessage, "Ignoring packet due to disconnection") or threw (onPacketError);
+// last two caught en route -> marked failed. All injections require=0: moved target only loses these lines.
 @Mixin(targets = "net.minecraft.network.PacketProcessor$ListenerAndPacket")
 public abstract class PacketApplyTapMixin {
 
@@ -38,7 +30,7 @@ public abstract class PacketApplyTapMixin {
         try {
             PacketFate.INSTANCE.queued(packet);
         } catch (Throwable ignored) {
-            // Never let the recorder break the game.
+            // never let recorder break game
         }
     }
 
@@ -47,7 +39,6 @@ public abstract class PacketApplyTapMixin {
         try {
             PacketFate.INSTANCE.handleStart(this.packet);
         } catch (Throwable ignored) {
-            // Never let the recorder break the game.
         }
     }
 
@@ -61,11 +52,9 @@ public abstract class PacketApplyTapMixin {
         try {
             PacketFate.INSTANCE.handleRejected(this.packet);
         } catch (Throwable ignored) {
-            // Never let the recorder break the game.
         }
     }
 
-    /** Sees the exception on its way to onPacketError and hands it on unchanged. */
     @ModifyArg(
         method = "handle()V",
         at = @At(
@@ -80,7 +69,6 @@ public abstract class PacketApplyTapMixin {
         try {
             PacketFate.INSTANCE.handleError(this.packet, ex);
         } catch (Throwable ignored) {
-            // Never let the recorder break the game.
         }
         return ex;
     }
@@ -90,7 +78,6 @@ public abstract class PacketApplyTapMixin {
         try {
             PacketFate.INSTANCE.handleEnd(this.packet);
         } catch (Throwable ignored) {
-            // Never let the recorder break the game.
         }
     }
 }

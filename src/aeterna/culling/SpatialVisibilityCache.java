@@ -13,7 +13,6 @@ import io.github.aeterna.gpu.RigidGpuBatchManager;
 import io.github.aeterna.hologram.HologramFastPath;
 import io.github.aeterna.mixin.EntityAccessor;
 import io.github.aeterna.mixin.EntityRendererInvoker;
-import io.github.aeterna.mixin.FrustumAccessor;
 import io.github.aeterna.residency.EntityResident;
 import io.github.aeterna.residency.EntityResident.Mode;
 import io.github.aeterna.residency.SkullBlockResident;
@@ -39,10 +38,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
-/**
- * Coarse {@code 16x16x16} spatial visibility & culling cache and per-frame dynamic overlay queue
- * (live nametags & cached shadows for retained entities and invisible hologram ArmorStands).
- */
+// 16^3 cell visibility/culling cache + per-frame overlay queue (live nametags, cached shadows of retained entities / invisible hologram stands).
 public final class SpatialVisibilityCache {
    public static final int DECISION_FALLBACK = -1;
    public static final int DECISION_SKIP_VANILLA = 0;
@@ -72,6 +68,10 @@ public final class SpatialVisibilityCache {
    private static double prevCamX = Double.NaN;
    private static double prevCamY = Double.NaN;
    private static double prevCamZ = Double.NaN;
+   private static float prevCamYaw = Float.NaN;
+   private static float prevCamPitch = Float.NaN;
+   private static boolean cameraStationary;
+   private static long levelLoadTick = Long.MIN_VALUE;
    private static boolean cameraJumpedThisFrame = true;
    private static boolean frameDisableGlowing;
    private static boolean frameHideEntityFire;
@@ -161,7 +161,32 @@ public final class SpatialVisibilityCache {
          && noCombatOrEffects;
    }
 
+   private static final it.unimi.dsi.fastutil.objects.Reference2BooleanOpenHashMap<net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome>> BIOME_AMBIENT_CACHE =
+      new it.unimi.dsi.fastutil.objects.Reference2BooleanOpenHashMap<>();
+   private static net.minecraft.core.@Nullable Holder<net.minecraft.world.level.biome.Biome> lastSafeBiome;
+
+   public static boolean hasBiomeAmbientParticles(net.minecraft.core.@Nullable Holder<net.minecraft.world.level.biome.Biome> holder) {
+      if (holder == null || holder == lastSafeBiome || !holder.isBound()) {
+         return false;
+      }
+      if (BIOME_AMBIENT_CACHE.containsKey(holder)) {
+         boolean has = BIOME_AMBIENT_CACHE.getBoolean(holder);
+         if (!has) {
+            lastSafeBiome = holder;
+         }
+         return has;
+      }
+      boolean has = holder.value().getAttributes().keySet().contains(net.minecraft.world.attribute.EnvironmentAttributes.AMBIENT_PARTICLES);
+      BIOME_AMBIENT_CACHE.put(holder, has);
+      if (!has) {
+         lastSafeBiome = holder;
+      }
+      return has;
+   }
+
    public static void reset() {
+      BIOME_AMBIENT_CACHE.clear();
+      lastSafeBiome = null;
       VISIBLE_DYNAMIC_PARTS.clear();
       frameLevel = null;
       frameCameraEntity = null;
@@ -171,6 +196,9 @@ public final class SpatialVisibilityCache {
       prevCamX = Double.NaN;
       prevCamY = Double.NaN;
       prevCamZ = Double.NaN;
+      prevCamYaw = Float.NaN;
+      prevCamPitch = Float.NaN;
+      levelLoadTick = Long.MIN_VALUE;
       cameraJumpedThisFrame = true;
       tickRanSinceLastExtract = false;
       extractIsTickFrame = false;
@@ -184,7 +212,7 @@ public final class SpatialVisibilityCache {
 
    public static void beginExtract(ClientLevel level, Camera camera, Frustum frustum) {
       Minecraft mc = Minecraft.getInstance();
-      // First: clearing the caches resets what the rest of this sets for the frame.
+      // Must be first: clearing caches resets what the rest sets this frame.
       com.engineerclient.culling.EntityVisibilityBridge.beginFrame(level, mc.player, mc.getCameraEntity(), level.getGameTime(), mc.gui.screen() != null);
       frameDisableGlowing = com.engineerclient.culling.EntityVisibilityBridge.isDisableGlowing();
       frameHideEntityFire = com.engineerclient.culling.EntityVisibilityBridge.isHideEntityFire();
@@ -201,12 +229,18 @@ public final class SpatialVisibilityCache {
       camX = pos.x;
       camY = pos.y;
       camZ = pos.z;
+      float camYaw = camera.yRot();
+      float camPitch = camera.xRot();
+      cameraStationary = camX == prevCamX && camY == prevCamY && camZ == prevCamZ
+         && camYaw == prevCamYaw && camPitch == prevCamPitch;
       cameraJumpedThisFrame = !(Math.abs(camX - prevCamX) < 2.0
          && Math.abs(camY - prevCamY) < 2.0
          && Math.abs(camZ - prevCamZ) < 2.0);
       prevCamX = camX;
       prevCamY = camY;
       prevCamZ = camZ;
+      prevCamYaw = camYaw;
+      prevCamPitch = camPitch;
       frameMc = mc;
       partialTick = mc.getDeltaTracker().getGameTimeDeltaPartialTick(false);
       frameShadows = mc.options.entityShadows().get();
@@ -217,6 +251,9 @@ public final class SpatialVisibilityCache {
       frameDispatcher = mc.getEntityRenderDispatcher();
       frameLevel = level;
       frameTick = level.getGameTime();
+      if (levelLoadTick == Long.MIN_VALUE) {
+         levelLoadTick = frameTick;
+      }
       extractIsTickFrame = tickRanSinceLastExtract;
       tickRanSinceLastExtract = false;
       frameRaycastBudget = extractIsTickFrame ? 0 : NON_TICK_RAYCAST_BUDGET;
@@ -235,10 +272,26 @@ public final class SpatialVisibilityCache {
       }
 
       FrustumAccessor frustumAccess = (FrustumAccessor)frustum;
+      boolean reuseCellVis = cameraStationary && !extractIsTickFrame;
       List<RegionCell> activeCells = GpuRegionBatchManager.activeCells();
       for (int ci = 0, cn = activeCells.size(); ci < cn; ci++) {
          RegionCell cell = activeCells.get(ci);
          if (cell.residents().isEmpty()) {
+            continue;
+         }
+         boolean hadCleanBounds = !cell.boundsDirty;
+         cell.ensureBounds();
+         if (Double.isInfinite(cell.minX)) {
+            continue;
+         }
+         if (reuseCellVis && hadCleanBounds) {
+            if (!cell.frustumVisible || (!cell.sodiumVisible && !cell.hasNamedOrGlowing)) {
+               cell.visibleFrame = -1;
+               cellsCulled++;
+               continue;
+            }
+            cell.visibleFrame = frameId;
+            GpuRegionBatchManager.markCellVisible(cell);
             continue;
          }
          if (com.engineerclient.culling.EntityCulling.cullsCell(cell.sectionKey, cell.hasNamedOrGlowing)) {
@@ -248,18 +301,14 @@ public final class SpatialVisibilityCache {
             cellsCulled++;
             continue;
          }
-         cell.ensureBounds();
-         if (Double.isInfinite(cell.minX)) {
-            continue;
-         }
-         if (frustumAccess.aeterna$cubeInFrustum(cell.minX, cell.minY, cell.minZ, cell.maxX, cell.maxY, cell.maxZ) == 0) {
+         if (!frustumAccess.aeterna$testAab(cell.minX, cell.minY, cell.minZ, cell.maxX, cell.maxY, cell.maxZ)) {
             cell.frustumVisible = false;
             cell.sodiumVisible = false;
             cell.visibleFrame = -1;
             cellsCulled++;
             continue;
          }
-         boolean sodiumVisible = ModCompat.isBoxVisibleInSodium(cell.minX, cell.minY, cell.minZ, cell.maxX, cell.maxY, cell.maxZ);
+         boolean sodiumVisible = isSodiumBoxVisible(cell.minX, cell.minY, cell.minZ, cell.maxX, cell.maxY, cell.maxZ);
          cell.frustumVisible = true;
          cell.sodiumVisible = sodiumVisible;
          if (!sodiumVisible && !cell.hasNamedOrGlowing) {
@@ -274,6 +323,15 @@ public final class SpatialVisibilityCache {
 
    private static boolean isCellVisible(RegionCell cell) {
       return cell.visibleFrame == frameId;
+   }
+
+   // During the first ~1s after a lobby/world swap, Sodium's chunk occlusion graph is still meshing,
+   // causing isBoxVisibleInSodium() to return false for NPCs whose nametags already loaded.
+   private static boolean isSodiumBoxVisible(double minX, double minY, double minZ, double maxX, double maxY, double maxZ) {
+      if (levelLoadTick == Long.MIN_VALUE || frameTick - levelLoadTick < 20L) {
+         return true;
+      }
+      return ModCompat.isBoxVisibleInSodium(minX, minY, minZ, maxX, maxY, maxZ);
    }
 
    public static void invalidateSection(int secX, int secY, int secZ) {
@@ -295,11 +353,7 @@ public final class SpatialVisibilityCache {
       }
    }
 
-   /**
-    * Fast per-entity visibility check executed right before {@code LevelExtractor.isEntityVisible}.
-    * Returns {@link #DECISION_SKIP_VANILLA} when the entity is culled by its coarse cell or owned by
-    * GPU/Hologram residency for this frame, or {@link #DECISION_FALLBACK} to run vanilla.
-    */
+   // Runs right before LevelExtractor.isEntityVisible. SKIP_VANILLA: cell-culled or owned by GPU/Hologram residency this frame; FALLBACK: run vanilla.
    public static int tryFastVisibility(Entity entity, Frustum frustum, double cx, double cy, double cz) {
       if (!Aeterna.enabled || StateVerifier.active || !(entity instanceof CacheHolder holder)) {
          return DECISION_FALLBACK;
@@ -311,7 +365,7 @@ public final class SpatialVisibilityCache {
          && holder.aeterna$ecHideConfigHash() == lastVisualConfigHash) {
          ecHidden = holder.aeterna$ecHidden();
       } else {
-         ecHidden = com.engineerclient.culling.EntityVisibilityBridge.shouldHideByPepsi(entity);
+         ecHidden = com.engineerclient.culling.EntityVisibilityBridge.shouldHideByEngineerClient(entity);
          if (!bypassHideCache) {
             holder.aeterna$setEcHide(frameTick, lastVisualConfigHash, ecHidden);
          }
@@ -425,6 +479,7 @@ public final class SpatialVisibilityCache {
          || (spectatorOutlines && entity.getType() == EntityTypes.PLAYER);
       boolean isCamOrPlayer = entity == frameCameraEntity || (framePlayer != null && entity == framePlayer);
       boolean customNameVisible = holder.aeterna$customNameVisible();
+      boolean testedFreshFrustum = false;
       if (resident != null
          && resident.affectedByCulling
          && resident.hasFreshBounds()
@@ -432,7 +487,8 @@ public final class SpatialVisibilityCache {
          && !entity.isVehicle()
          && !glowing
          && !isCamOrPlayer) {
-         if (((FrustumAccessor)frustum).aeterna$cubeInFrustum(resident.minX, resident.minY, resident.minZ, resident.maxX, resident.maxY, resident.maxZ) == 0) {
+         testedFreshFrustum = true;
+         if (!((FrustumAccessor)frustum).aeterna$testAab(resident.minX, resident.minY, resident.minZ, resident.maxX, resident.maxY, resident.maxZ)) {
             entitiesSkipped++;
             return DECISION_SKIP_VANILLA;
          }
@@ -456,16 +512,8 @@ public final class SpatialVisibilityCache {
          return DECISION_FALLBACK;
       }
       boolean isPlayerOrNamed = entity instanceof Player || customNameVisible;
-      AABB bb = entity.getBoundingBox();
-      boolean canFrustumSkip = (resident == null || resident.affectedByCulling)
-         && !bb.hasNaN()
-         && !(entity instanceof net.minecraft.world.entity.monster.Guardian)
-         && !(entity instanceof net.minecraft.world.entity.boss.enderdragon.EndCrystal)
-         && !(entity instanceof net.minecraft.world.entity.projectile.FishingHook)
-         && !(entity instanceof net.minecraft.world.entity.LightningBolt)
-         && !(entity instanceof net.minecraft.world.entity.monster.Shulker)
-         && !(entity instanceof net.minecraft.world.entity.Leashable leashable && leashable.isLeashed());
-      if (resident == null || resident.affectedByCulling) {
+      if (!testedFreshFrustum && (resident == null || resident.affectedByCulling)) {
+         AABB bb = entity.getBoundingBox();
          double dx = entity.xo - entity.getX();
          double dy = entity.yo - entity.getY();
          double dz = entity.zo - entity.getZ();
@@ -476,7 +524,14 @@ public final class SpatialVisibilityCache {
          double maxX = (dx > 0.0 ? bb.maxX + dx : bb.maxX) + 0.55;
          double maxY = (dy > 0.0 ? bb.maxY + dy : bb.maxY) + yTopPad;
          double maxZ = (dz > 0.0 ? bb.maxZ + dz : bb.maxZ) + 0.55;
-         if (((FrustumAccessor)frustum).aeterna$cubeInFrustum(minX, minY, minZ, maxX, maxY, maxZ) == 0) {
+         if (!((FrustumAccessor)frustum).aeterna$testAab(minX, minY, minZ, maxX, maxY, maxZ)) {
+            boolean canFrustumSkip = !bb.hasNaN()
+               && !(entity instanceof net.minecraft.world.entity.monster.Guardian)
+               && !(entity instanceof net.minecraft.world.entity.boss.enderdragon.EndCrystal)
+               && !(entity instanceof net.minecraft.world.entity.projectile.FishingHook)
+               && !(entity instanceof net.minecraft.world.entity.LightningBolt)
+               && !(entity instanceof net.minecraft.world.entity.monster.Shulker)
+               && !(entity instanceof net.minecraft.world.entity.Leashable leashable && leashable.isLeashed());
             if (canFrustumSkip) {
                entitiesSkipped++;
                return DECISION_SKIP_VANILLA;
@@ -504,10 +559,6 @@ public final class SpatialVisibilityCache {
       return DECISION_FALLBACK;
    }
 
-   /**
-    * Evaluates whether a cached body line-of-sight result is still valid based on elapsed ticks,
-    * world block geometry epoch, and entity/camera displacement.
-    */
    public static boolean isBodyLosStillValid(
       long lastTick,
       long currentTick,
@@ -533,9 +584,6 @@ public final class SpatialVisibilityCache {
       );
    }
 
-   /**
-    * Displacement-aware wall-occlusion check with odd/even tick staggering for moving entities.
-    */
    public static boolean isBodyLosStillValid(
       long lastTick,
       long currentTick,
@@ -562,11 +610,7 @@ public final class SpatialVisibilityCache {
       );
    }
 
-   /**
-    * Displacement-aware wall-occlusion check with odd/even tick staggering for visible entities
-    * and immediate next-tick / 0.5-block re-checks for occluded entities so corner-peeking mobs
-    * reveal without 100-150 ms delay.
-    */
+   // Visible: odd/even tick stagger. Occluded: recheck next tick or after 0.5 block move, else corner-peeking mobs show 100-150ms late.
    public static boolean isBodyLosStillValid(
       long lastTick,
       long currentTick,
@@ -617,7 +661,7 @@ public final class SpatialVisibilityCache {
             && Math.abs(ez - lastEz) < movingDisp;
       }
       if (age <= 7L) {
-         // Stationary / barely-moved entity & camera: reuse for up to 8 ticks.
+         // Entity+camera ~static: reuse up to 8t.
          return Math.abs(ex - lastEx) < 0.25
             && Math.abs(ey - lastEy) < 0.25
             && Math.abs(ez - lastEz) < 0.25
@@ -628,10 +672,12 @@ public final class SpatialVisibilityCache {
       return false;
    }
 
-   /**
-    * Displacement-aware wall-occlusion check using Sodium's box test and Aeterna's DDA raycaster.
-    */
    private static boolean isOccludedByWall(Entity entity, CacheHolder holder, @Nullable EntityResident resident) {
+      return isOccludedByWall(entity, holder, resident, -1);
+   }
+
+   // precomputedSodium: -1 = unknown, 0 = hidden, 1 = visible.
+   private static boolean isOccludedByWall(Entity entity, CacheHolder holder, @Nullable EntityResident resident, int precomputedSodium) {
       if (frameLevel == null) {
          return false;
       }
@@ -644,31 +690,47 @@ public final class SpatialVisibilityCache {
       if (holder.aeterna$losStillValid(frameTick, worldGeometryEpoch, ex, ey, ez, camX, camY, camZ)) {
          return !holder.aeterna$losVisible();
       }
-      boolean visible;
-      boolean sodiumVisible;
-      if (resident != null && resident.hasFreshBounds()) {
-         sodiumVisible = ModCompat.isBoxVisibleInSodium(resident.minX, resident.minY, resident.minZ, resident.maxX, resident.maxY, resident.maxZ);
-      } else {
-         AABB bb = entity.getBoundingBox();
-         sodiumVisible = ModCompat.isBoxVisibleInSodium(bb.minX, bb.minY, bb.minZ, bb.maxX, bb.maxY, bb.maxZ);
-      }
-      if (!sodiumVisible) {
-         visible = false;
-      } else {
-         long prevTick = holder.aeterna$losTick();
-         if (prevTick >= 0L
-            && canDeferRoutineRaycast(
+      long prevTick = holder.aeterna$losTick();
+      if (prevTick >= 0L
+         && (canDeferRoutineRaycast(
                extractIsTickFrame,
                frameRaycastBudget,
                frameTick - prevTick,
                holder.aeterna$losGeoEpoch() == worldGeometryEpoch,
                cameraJumpedThisFrame
-            )) {
-            return !holder.aeterna$losVisible();
-         }
+            )
+            || (!cameraJumpedThisFrame && frameRaycastBudget <= 0 && frameTick - prevTick < 4L))) {
+         return !holder.aeterna$losVisible();
+      }
+      boolean visible;
+      boolean sodiumVisible;
+      if (precomputedSodium >= 0) {
+         sodiumVisible = precomputedSodium != 0;
+      } else if (resident != null && resident.hasFreshBounds()) {
+         sodiumVisible = isSodiumBoxVisible(resident.minX, resident.minY, resident.minZ, resident.maxX, resident.maxY, resident.maxZ);
+      } else {
+         AABB bb = entity.getBoundingBox();
+         sodiumVisible = isSodiumBoxVisible(bb.minX, bb.minY, bb.minZ, bb.maxX, bb.maxY, bb.maxZ);
+      }
+      if (!sodiumVisible) {
+         visible = false;
+      } else {
          tryConsumeRaycastBudget();
+         float losW = entity.getBbWidth();
+         float losH = entity.getBbHeight();
+         // Marker ArmorStands (e.g. sleeping Fel heads buried in dungeon floors) report 0x0 AABB at their feet underground.
+         // Use their visual stand height so line-of-sight rays test the visible head above the floor.
+         if (entity instanceof ArmorStand stand) {
+            float visualH = stand.isSmall() ? 0.9875F : 1.975F;
+            if (losH < visualH) {
+               losH = visualH;
+            }
+            if (losW < 0.5F) {
+               losW = 0.5F;
+            }
+         }
          visible = NameTagVisibility.hasBodyLineOfSight(
-            frameLevel, ex, ey, ez, entity.getBbWidth(), entity.getBbHeight()
+            frameLevel, ex, ey, ez, losW, losH
          );
       }
       holder.aeterna$setLos(frameTick, worldGeometryEpoch, visible, ex, ey, ez, camX, camY, camZ);
@@ -713,7 +775,7 @@ public final class SpatialVisibilityCache {
          double ex = entity.getX();
          double ey = entity.getY();
          double ez = entity.getZ();
-         if (((FrustumAccessor)frustum).aeterna$cubeInFrustum(ex - 1.5, ey - 0.5, ez - 1.5, ex + 1.5, ey + 2.5, ez + 1.5) == 0) {
+         if (!((FrustumAccessor)frustum).aeterna$testAab(ex - 1.5, ey - 0.5, ez - 1.5, ex + 1.5, ey + 2.5, ez + 1.5)) {
             resident.setCulledForFrame(frameId, true);
             entitiesSkipped++;
             hologramsSkipped++;
@@ -777,8 +839,7 @@ public final class SpatialVisibilityCache {
                   HologramFastPath.refreshHologramMetadata(resident, (ArmorStand)entity, renderer, partialTick, now);
                }
             }
-            // Preserve cross-mod EntityRenderer.shouldRender hooks (e.g., Hide 0 HP Name Tags,
-            // Hide Dying Armor Stands, Hide Mob Dialogue, Hide Damage Numbers) on HOLOGRAM_ONLY stands.
+            // Keep other mods' EntityRenderer.shouldRender hooks (hide 0HP tags, dying stands, mob dialogue, damage numbers) on HOLOGRAM_ONLY stands.
             if (renderer != null && (nameWasDirty || now != resident.lastShouldRenderTick)) {
                @SuppressWarnings("unchecked")
                boolean allow = ((EntityRenderer<Entity, ?>)renderer).shouldRender(entity, frustum, cx, cy, cz, partialTick);
@@ -787,7 +848,7 @@ public final class SpatialVisibilityCache {
                   resident.lastShouldRenderTick = now;
                } else {
                   AABB bb = entity.getBoundingBox();
-                  if (((FrustumAccessor)frustum).aeterna$cubeInFrustum(bb.minX, bb.minY, bb.minZ, bb.maxX, bb.maxY, bb.maxZ) != 0) {
+                  if (((FrustumAccessor)frustum).aeterna$testAab(bb.minX, bb.minY, bb.minZ, bb.maxX, bb.maxY, bb.maxZ)) {
                      resident.cachedShouldRender = false;
                      resident.lastShouldRenderTick = now;
                   }
@@ -883,8 +944,7 @@ public final class SpatialVisibilityCache {
       if (mc.getEntityRenderDispatcher().crosshairPickEntity == entity || mc.getCameraEntity() == entity) {
          return false;
       }
-      // Equipment changes are invalidated directly in ClientPacketListenerMixin.handleSetEquipment,
-      // and synched flags/customName in SynchedEntityDataMixin; only recheck fast flags per frame.
+      // Equipment invalidated in ClientPacketListenerMixin.handleSetEquipment, flags/customName in SynchedEntityDataMixin; only fast flags per frame.
       if (!HologramFastPath.isEligibleFlags(stand, true)) {
          return false;
       }
@@ -929,10 +989,9 @@ public final class SpatialVisibilityCache {
       double ox = entity.getX() - resident.rigidCaptureX;
       double oy = entity.getY() - resident.rigidCaptureY;
       double oz = entity.getZ() - resident.rigidCaptureZ;
-      if (((FrustumAccessor)frustum).aeterna$cubeInFrustum(
+      if (!((FrustumAccessor)frustum).aeterna$testAab(
             resident.minX + ox, resident.minY + oy, resident.minZ + oz, resident.maxX + ox, resident.maxY + oy, resident.maxZ + oz
-         )
-         == 0) {
+         )) {
          entitiesSkipped++;
          return DECISION_SKIP_VANILLA;
       }
@@ -948,10 +1007,11 @@ public final class SpatialVisibilityCache {
       boolean sodiumHidden = Aeterna.spatialCulling
          && !resident.cachedGlowing
          && !ModCompat.isBoxVisibleInSodium(resident.minX + ox, resident.minY + oy, resident.minZ + oz, resident.maxX + ox, resident.maxY + oy, resident.maxZ + oz);
-      boolean wallOccluded = Aeterna.spatialCulling
+      boolean wallOccluded = !sodiumHidden
+         && Aeterna.spatialCulling
          && !resident.cachedGlowing
          && entity instanceof CacheHolder ch
-         && isOccludedByWall(entity, ch, null);
+         && isOccludedByWall(entity, ch, null, 1);
       boolean bodyCulled = sodiumHidden || wallOccluded;
       net.minecraft.network.chat.Component starName = entity.getCustomName() != null ? entity.getCustomName() : resident.cachedNameTag;
       boolean starredNametag = Aeterna.alwaysShowStarredThroughWalls && NameTagVisibility.isStarredEntity(entity, starName);
@@ -1078,9 +1138,7 @@ public final class SpatialVisibilityCache {
       return spectatorOutlines && entity.getType() == EntityTypes.PLAYER;
    }
 
-   /**
-    * Emits live nametags and cached shadows for visible retained/hologram entities inside {@code LevelRenderer.submitEntities}.
-    */
+   // Called inside LevelRenderer.submitEntities.
    public static void submitRetainedDynamicParts(PoseStack poseStack, CameraRenderState camera, SubmitNodeCollector collector) {
       if (!Aeterna.enabled || VISIBLE_DYNAMIC_PARTS.isEmpty()) {
          return;

@@ -7,16 +7,12 @@ import com.adm.utils.skyblock.dungeon.Floor
 import com.adm.utils.skyblock.floor7SplitGroup
 import java.util.Locale
 
-/**
- * What the sub splits take from Engineer Client's Odin Splits settings (its Pace target boxes, Color
- * Based Off Time, Show PB), read by name off Odin's Splits module so this mod doesn't need Engineer
- * Client; without it, the boxes are blank (PBs are used), colours are by time and bests aren't gold.
- * Mirrors Engineer Client's SplitsLook.paceTarget, minus the boxes' own settings.
- */
+// Reads Engineer Client's Odin Splits settings (Pace target boxes, Color Based Off Time, Show PB) by name off Odin's Splits module -> no hard dep.
+// Without EC: boxes blank (PBs used), colour by time, bests not gold. Mirrors EC's SplitsLook.paceTarget minus the boxes' own settings.
 object PaceTargets {
     private val LABELS = listOf("Open", "Blood", "Portal", "Maxor", "Storm", "Terms", "Goldor", "Necron", "Dragons")
 
-    /** Odin keys a PB by the split's name as it has it, colour codes included. */
+    // Odin keys PBs by split name incl. colour codes
     private val PB_NAMES by lazy { listOf("§2Blood Open", "§bBlood Clear", "§dPortal Entry") + floor7SplitGroup.map { it.name } }
 
     fun install() {
@@ -26,10 +22,9 @@ object PaceTargets {
 
     private fun bool(name: String, default: Boolean) = (Splits.settings[name] as? BooleanSetting)?.value ?: default
 
-    /** [label]'s (SplitTracker's) Pace target for SplitPace: its box, else the PB, else null (its dark green). */
+    // SplitTracker label -> SplitPace target: Pace From Recent Runs typical, else box, else PB, else null (dark green)
     fun paceTarget(label: String, master: Boolean): SplitPace.Clocks? {
         val i = SplitPace.ORDER.indexOf(label).takeIf { it >= 0 } ?: return null
-        // Engineer Client's Pace From Recent Runs: its typical time for the split, when it has one.
         if ((Splits.settings["Pace From"] as? com.adm.clickgui.settings.impl.SelectorSetting<*>)?.value?.toString() == "Recent Runs")
             com.engineerclient.splits.DungeonSplits.typical(if (master) "M7" else "F7", label)?.let { return SplitPace.Clocks(it.ms, it.ticks) }
         val box = LABELS.getOrNull(i)?.let { Splits.settings["${if (master) "M7" else "F7"} $it"] as? StringSetting }
@@ -37,7 +32,7 @@ object PaceTargets {
         return pb(i, master)
     }
 
-    /** The PB for split [i]: the faster of the kept best and Odin's PB, each only if it is a real time. */
+    // faster of kept best and Odin PB, each only if a real time
     private fun pb(i: Int, master: Boolean): SplitPace.Clocks? {
         val floor = if (master) "M7" else "F7"
         val id = SplitPace.ALL.getOrNull(i)?.let { SplitPace.SPLIT_IDS[it] }
@@ -53,7 +48,7 @@ object PaceTargets {
     private val MINUTES = Regex("""^(\d+)\s*[:m]\s*(\d+(?:\.\d+)?)?\s*s?$""")
     private val SECONDS = Regex("""^(\d+(?:\.\d+)?)\s*s?$""")
 
-    /** A box's text as seconds: `61.5` or `1:01.5`; null when blank or not a time. */
+    // "61.5" | "1:01.5"; null blank/invalid
     private fun parseSeconds(text: String): Double? {
         val t = text.trim().lowercase(Locale.ROOT)
         if (t.isEmpty()) return null

@@ -12,6 +12,11 @@ import com.adm.events.core.EventBus
 import com.adm.events.core.on
 import com.adm.events.core.onReceive
 import com.adm.utils.ServerUtils
+import com.adm.utils.skyblock.Island
+import com.adm.utils.skyblock.LocationUtils
+import com.adm.utils.skyblock.dungeon.DungeonUtils
+import com.adm.utils.skyblock.dungeon.M7Phases
+import com.engineerclient.splits.SplitTracker
 import net.minecraft.network.protocol.Packet
 import net.minecraft.network.protocol.game.ClientboundBundlePacket
 import net.minecraft.network.protocol.game.ClientboundSystemChatPacket
@@ -25,6 +30,7 @@ object F7Boss {
     val STORM_LIGHTNING = setOf("[BOSS] Storm: ENERGY HEED MY CALL!", "[BOSS] Storm: THUNDER LET ME BE YOUR CATALYST!")
     val STORM_CRUSHED = setOf("[BOSS] Storm: Oof", "[BOSS] Storm: Ouch, that hurt!")
     const val GOLDOR_START = "[BOSS] Goldor: Who dares trespass into my domain?"
+    const val GOLDOR_DEAD = "[BOSS] Goldor: ...."
     const val GATE = "The gate has been destroyed!"
     const val CORE_OPEN = "The Core entrance is opening!"
     val NECRON_START = setOf(
@@ -41,46 +47,61 @@ object F7Boss {
     @Volatile var goldorAt: Int? = null; private set
     @Volatile var coreOpen = false; private set
     @Volatile var ended = false; private set
+    // fight phase by boss lines; Unknown until Maxor's (rejoin)
+    @Volatile var phase = M7Phases.Unknown; private set
 
-    // A tick early: his crush checks count from there.
-    val stormStart: Int? get() = stormAt?.takeIf { goldorAt == null }?.minus(1)
+    // 1t early: crush checks count from there
+    val stormStart: Int? get() = stormAt?.takeIf { goldorAt == null }?.minus(1)?.plus(stormFix)
+
+    // Storm's line can reach us a tick off the server's; each pillar step snaps the start (StormCrush.stepFix)
+    private var stormFix = 0
 
     private val steps = HashMap<StormCrush.Pillar, Int>()
 
     fun lastStep(pillar: StormCrush.Pillar): Int? = steps[pillar]
 
-    // The floor is y 115; below 110 is the drop to Necron, which a wipe can put people in.
+    // core floor y115; <110 = drop to Necron (wipe can put players there)
     fun inCore(x: Double, y: Double, z: Double) = x >= 39 && x < 71 && y >= 110 && y < 155.5 && z >= 54 && z < 118
 
     private fun reset() {
-        stormAt = null; goldorAt = null; coreOpen = false; ended = false
+        stormFix = 0
+        stormAt = null; goldorAt = null; coreOpen = false; ended = false; phase = M7Phases.Unknown
         steps.clear()
+        syncPillars()
     }
+
+    // pillar steps only matter while stormStart != null
+    private fun syncPillars() {
+        if (stormAt != null && goldorAt == null) EventBus.subscribe(Pillars) else EventBus.unsubscribe(Pillars)
+    }
+
+    private object Pillars
 
     private fun line(s: String, task: P3Progress.Task?) {
         when (s) {
-            MAXOR_START -> reset()
-            STORM_START -> { stormAt = ticks; goldorAt = null; coreOpen = false; steps.clear() }
-            GOLDOR_START -> { coreOpen = false; if (goldorAt == null) goldorAt = ticks }
+            MAXOR_START -> { reset(); phase = M7Phases.P1 }
+            STORM_START -> { stormAt = ticks; stormFix = 0; goldorAt = null; coreOpen = false; steps.clear(); phase = M7Phases.P2; syncPillars() }
+            GOLDOR_START -> { coreOpen = false; if (goldorAt == null) goldorAt = ticks; phase = M7Phases.P3; syncPillars() }
             CORE_OPEN -> coreOpen = true
+            in NECRON_START -> phase = M7Phases.P4
+            SplitTracker.RELICS_PLACED -> phase = M7Phases.P5
             else -> if (s.endsWith(RUN_END)) ended = true
         }
-        if (s in STORM_CRUSHED) EngineerClient.msg("§cStorm crushed!")
         P3Progress.line(s, task)
     }
 
     private fun wanted(s: String): Boolean {
         if (s.isEmpty()) return false
         return when (s[s.length - 1]) {
-            '?' -> s == GOLDOR_START
-            '!' -> s == CORE_OPEN || s == GATE || s == MAXOR_START || s in STORM_CRUSHED
-            '.' -> s == STORM_START
+            '?' -> s == GOLDOR_START || s == SplitTracker.RELICS_PLACED
+            '!' -> s == CORE_OPEN || s == GATE || s == MAXOR_START
+            '.' -> s == STORM_START || s in NECRON_START
             '<' -> s.endsWith(RUN_END)
             else -> false
         }
     }
 
-    // By identity: the wire tap and the packet event can both deliver one.
+    // identity dedupe: wire tap + packet event can both deliver same pkt
     private val taken = arrayOfNulls<ClientboundSystemChatPacket>(32)
     private var takenAt = 0
 
@@ -91,8 +112,15 @@ object F7Boss {
         true
     }
 
+    // boss lines only come in F7/M7 or a local practice world; area/floor not known yet -> keep reading
+    private fun mayCarry(): Boolean = when (LocationUtils.currentArea) {
+        Island.SinglePlayer, Island.Unknown -> true
+        Island.Dungeon -> DungeonUtils.floor.let { it == null || it.floorNumber == 7 }
+        else -> false
+    }
+
     private fun take(p: ClientboundSystemChatPacket) {
-        if (p.overlay()) return
+        if (p.overlay() || !mayCarry()) return
         val text = EventDispatcher.chatText(p)
         val task = P3Progress.parse(text)
         if ((task == null && !wanted(text)) || !firstTake(p)) return
@@ -102,7 +130,7 @@ object F7Boss {
 
     private val pending = java.util.concurrent.ConcurrentLinkedQueue<Pair<String, P3Progress.Task?>>()
 
-    /** Reads the lines taken so far. 26.x handles chat packets in their own queue, which can run before the one [take] posts to. */
+    // 26.x: chat pkts on own queue, may run before take()'s posted task
     fun drain() {
         while (true) {
             val (text, task) = pending.poll() ?: return
@@ -110,8 +138,8 @@ object F7Boss {
         }
     }
 
-    // Ahead of other mods' channelRead0 hooks, where chat cleaners drop the task and gate lines; queued before the
-    // packet's own handling, so chat handlers already see the new state.
+    // before other mods' channelRead0 hooks (chat cleaners drop task/gate lines); queued before pkt handling -> chat
+    // handlers see new state
     @JvmStatic
     fun tap(packet: Packet<*>) {
         EngineerClient.safely("f7 boss tap") {
@@ -126,11 +154,12 @@ object F7Boss {
     fun init() {
         on<LevelEvent.Load> { reset(); P3Progress.reset() }
         onReceive<ClientboundSystemChatPacket>(priority = 1000, ignoreCancelled = true) { take(this) }
-        // Stepping down moves its layers through moving pistons; going back up doesn't.
-        on<BlockUpdateEvent> {
+        // stepping down moves layers via moving pistons; going up doesn't
+        Pillars.on<BlockUpdateEvent> {
             if (stormStart == null || updated.block != Blocks.MOVING_PISTON || pos.y !in StormCrush.FLOOR..StormCrush.TOP) return@on
             val pillar = StormCrush.PILLARS.firstOrNull { pos.x == it.columnX && pos.z == it.columnZ } ?: return@on
             val t = ticks
+            stormStart?.let { stormFix += StormCrush.stepFix(t, it) }
             steps[pillar] = t
             PillarStep(pillar, t).postAndCatch()
         }

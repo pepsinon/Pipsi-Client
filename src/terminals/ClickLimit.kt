@@ -18,13 +18,10 @@ import net.minecraft.network.protocol.game.ServerboundContainerClickPacket
 import net.minecraft.sounds.SoundEvents
 import kotlin.math.abs
 
-/** Hypixel's rule, in server ticks: a click is taken while fewer than 5 were in the last 10. */
+// Hypixel rule (server ticks): click accepted while < 5 in last 10.
 internal class ClickWindow {
-    /** Ticks of the clicks with no pling yet, oldest first. */
     private val waiting = ArrayDeque<Int>()
-    /** Ticks of the last plings. */
     private val taken = ArrayDeque<Int>()
-    /** Ticks from click to pling, for the last answered clicks. */
     private val trips = ArrayDeque<Int>()
 
     fun remainingBudget(tick: Int): Int {
@@ -56,21 +53,17 @@ internal class ClickWindow {
     }
 }
 
-/**
- * Click Limit: a click Hypixel would drop isn't sent. A click counts as taken when the pling Hypixel plays for it arrives;
- * completion lines play the same pling, so each takes the next one of its tick for itself.
- */
+// Drops clicks Hypixel would drop. Click = taken when its pling arrives; completion lines play same pling -> each claims next pling of its tick.
 object ClickLimit {
-    /** A line's pling comes in its own tick, 0-40 ms after it (315 of 315 recorded); for servers without per-tick pings. */
+    // Line's pling arrives same tick, 0-40ms after (315/315 recorded); for servers without per-tick pings.
     private const val OWED_NO_PING = 60_000_000L
 
-    // All below under the object's lock: written on the network thread ([tap]) and the game thread.
+    // All below under object lock: written from network thread (tap) + game thread.
     private val window = ClickWindow()
-    /** Completion lines whose pling hasn't come yet. */
     private val owed = ArrayDeque<Long>()
-    /** Hypixel sends a ping every tick; none since joining this world: not on Hypixel. */
+    // Hypixel pings every tick; none since world join = not Hypixel.
     private var pinged = false
-    /** Click timestamps in /termsim so the Click-Limit Budget Bar works in the simulator too. */
+    // /termsim click times so Budget Bar works there.
     private val simClicks = ArrayDeque<Long>()
 
     fun noteSimClick() {
@@ -92,23 +85,22 @@ object ClickLimit {
         return synchronized(this) { window.remainingBudget(ServerUtils.serverTicks) }
     }
 
-    /** True: don't send this click. Game thread. */
+    // true = block click. Game thread.
     fun blocks(): Boolean {
         if (!Terminals.clickLimit || EngineerClient.mc.gui.screen() is TermSimGUI) return false
         return synchronized(this) { window.full(ServerUtils.serverTicks) }
     }
 
-    /** Every inbound packet, first, on the network thread. Reads only. */
     @JvmStatic
     fun tap(packet: Packet<*>) {
-        if (!Terminals.clickLimit) return
+        if (!Terminals.clickLimit || !P3Terminals.inF7Boss()) return
         EngineerClient.safely("click limit tap") { read(packet, System.nanoTime(), false) }
     }
 
     private fun read(p: Packet<*>, now: Long, inBundle: Boolean) {
         when (p) {
             is ClientboundBundlePacket -> p.subPackets().forEach { read(it, now, true) }
-            // Pings inside a bundle are Hypixel's anticheat around your own entity's flags, not ticks.
+            // Bundled pings = anticheat around own entity flags, not ticks.
             is ClientboundPingPacket -> if (p.id != 0 && !inBundle) synchronized(this) {
                 pinged = true
                 owed.clear()
@@ -134,7 +126,7 @@ object ClickLimit {
     private fun reset() = synchronized(this) { window.clear(); owed.clear(); pinged = false; simClicks.clear() }
 
     fun install() = listen({ Terminals.clickLimit || Terminals.researchClickGauge }, ::reset) {
-        // Every click that goes out while a terminal is open counts, whoever sent it.
+        // Every outgoing click with terminal open counts, any sender.
         onSend<ServerboundContainerClickPacket> {
             if (!Terminals.clickLimit || TerminalUtils.currentTerm == null || EngineerClient.mc.gui.screen() is TermSimGUI) return@onSend
             synchronized(this@ClickLimit) { window.sent(ServerUtils.serverTicks) }

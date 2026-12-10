@@ -11,12 +11,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/**
- * {@link Visibility}'s "Black Sky". computeFogColor writes the colour the frame is cleared to and
- * distant terrain fades into, so blacking it out makes the whole sky black (and fog fade to black
- * to match). Only in open air: underwater/lava/powder snow keep their own colour so you can still
- * tell where you are.
- */
+// Visibility "Black Sky": computeFogColor = frame clear colour + distant fade -> black = black sky, fog fades black. Open air only; water/lava/powder snow keep theirs.
 @Mixin(FogRenderer.class)
 public class FogColorMixin {
 

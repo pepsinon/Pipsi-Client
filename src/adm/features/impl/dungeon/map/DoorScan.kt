@@ -23,9 +23,9 @@ import net.minecraft.world.level.block.InfestedBlock
 import net.minecraft.world.level.chunk.ChunkAccess
 import net.minecraft.world.level.chunk.status.ChunkStatus
 
-/** Reads doors from the world before the map shows them, so the rooms behind a seen room's doors show as unknown early. */
+// Reads doors from world blocks before map shows them -> rooms behind seen room's doors appear as unknown early.
 object DoorScan {
-    // edge e = tile * 2 (+1 for the edge below the tile, else the one to its right)
+    // edge = tile*2 (+1 = edge below tile, else right of tile)
     private const val EDGES = 72
     private const val UNLOADED = -1
     private val decided = BooleanArray(EDGES)
@@ -55,7 +55,7 @@ object DoorScan {
         }
     }
 
-    // The fairy room's free door doesn't discover it, so its other doors would wait until you're past the doorway.
+    // fairy room's free door doesn't discover it -> its other doors would wait until past doorway
     private fun seeFairy(edge: Int) {
         if (edge < 0) return
         val t = edge shr 1
@@ -68,7 +68,6 @@ object DoorScan {
         DungeonScan.updateViewableDoors()
     }
 
-    /** The edge whose 3x3 doorway this block is in, or -1. */
     internal fun doorway(x: Int, z: Int): Int {
         val dx = x + 201
         val dz = z + 201
@@ -80,8 +79,17 @@ object DoorScan {
         return (row * 6 + col) * 2 + if (below) 1 else 0
     }
 
-    /** The key [door] needs now, by its blocks: the map is late, and shows the fairy room's locked doors as fairy doors. Null: none. */
-    fun lock(level: Level, door: DungeonDoor): DoorType? = lock(level.getBlockState(probe.set(door.worldX, 69, door.worldZ)).block, door.type)
+    // key door needs now, from blocks (map lags; map shows fairy room's locked doors as fairy). null = none
+    fun lock(level: Level, door: DungeonDoor): DoorType? =
+        if (fairyEntrance(DungeonScan.tiles.getOrNull(door.originTileIndex)?.room, DungeonScan.tiles.getOrNull(door.destinationTileIndex)?.room)) DoorType.Wither
+        else lock(level.getBlockState(probe.set(door.worldX, 69, door.worldZ)).block, door.type)
+
+    // door into unentered fairy room: open doorway, map shows it wither. Fairy drops no key -> key must be held before it, spent on the coal door out
+    internal fun fairyEntrance(a: DungeonRoom?, b: DungeonRoom?): Boolean {
+        val fairy = if (a?.type == RoomType.FAIRY) a else if (b?.type == RoomType.FAIRY) b else return false
+        val other = if (fairy === a) b else a
+        return !fairy.walkedInto && other?.isViewable == true
+    }
 
     internal fun lock(body: Block, onMap: DoorType): DoorType? = when {
         body === Blocks.COAL_BLOCK -> DoorType.Wither
@@ -108,7 +116,7 @@ object DoorScan {
             val chunk = level.chunkSource.getChunk(x shr 4, z shr 4, ChunkStatus.FULL, false) ?: continue
             val top = surface(chunk, x, z)
             if (top == UNLOADED) continue
-            // A chunk can be loaded before its blocks arrive: an all-air column only counts once it has stayed that way.
+            // chunk may load before blocks arrive: all-air column counts only after staying air (AIR_READS)
             if (top == 0 && ++airReads[edge] < AIR_READS) continue
 
             val gap = gap(level, x, z, below)
@@ -150,7 +158,7 @@ object DoorScan {
         if (added) DungeonScan.updateViewableDoors()
     }
 
-    // Next to an unknown tile, a room still short of its tiles may be on both sides: Well's middle passes for a door.
+    // beside unknown tile, room missing tiles may span both sides: Well's middle looks like a door
     private fun partial(room: DungeonRoom?, other: DungeonRoom?): Boolean {
         if (room == null || other != null) return false
         val need = room.data?.shape?.tileAmount ?: return false
@@ -159,9 +167,7 @@ object DoorScan {
 
     private fun visible(room: DungeonRoom?) = room != null && room.isViewable
 
-    // A door is a 3-wide, 4-tall gap (y 69-72) in the shared wall under its lintel (y 73), all one block: air when open,
-    // infested stone at the entrance, coal or red terracotta while shut, barrier while falling. With no door it's wall;
-    // inside one room there is no wall beside it.
+    // door = 3w x 4h gap (y69-72) in shared wall under lintel (y73), one block type: air=open, infested stone=entrance, coal|red terracotta=shut, barrier=falling. No door -> wall; inside one room -> no wall beside
     private fun gap(level: Level, x: Int, z: Int, alongX: Boolean): Block? {
         fun at(x: Int, y: Int, z: Int) = level.getBlockState(probe.set(x, y, z)).block
         val lintel = at(x, 73, z)

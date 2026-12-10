@@ -1,9 +1,9 @@
 package com.engineerclient.render
 
+import com.adm.clickgui.settings.RenderableSetting.Companion.withDependency
 import com.adm.clickgui.settings.impl.ActionSetting
 import com.adm.clickgui.settings.impl.BooleanSetting
 import com.adm.clickgui.settings.impl.NumberSetting
-import com.adm.clickgui.settings.impl.SelectorSetting
 import com.adm.events.LevelEvent
 import com.adm.events.core.on
 import com.adm.features.Category
@@ -20,15 +20,7 @@ import net.minecraft.world.entity.HumanoidArm
 import net.minecraft.world.item.ItemStack
 import net.minecraft.world.item.component.SwingAnimation
 import org.joml.Quaternionf
-import kotlin.math.PI
 import kotlin.math.pow
-
-enum class SwingStyle {
-    DEFAULT,
-    PULL_OUT,
-    PICKAXE,
-    SLASH,
-}
 
 object ItemAnimations : Module(
     name = "Item Animations",
@@ -54,14 +46,10 @@ object ItemAnimations : Module(
     private val inPlaceSwing by BooleanSetting("In Place Swing", false, desc = "The swing only turns the item.")
     private val disableSwing by BooleanSetting("Disable Swing", false, desc = "No swing animation.")
     private val disableTermSwing by BooleanSetting("Disable Terminator Swing", false, desc = "No swing animation while holding a Terminator.")
-    private val swingStyle by SelectorSetting(
-        "Swing Style",
-        SwingStyle.DEFAULT,
-        desc = "Changes the shape of the held item's swing.",
-    )
     private val noHandSway by BooleanSetting("No Hand Sway", false, desc = "The item doesn't lag behind when you turn.")
     private val noItemReset by BooleanSetting("No Item Reset On Swap", false, desc = "A new held item appears at once instead of lowering and raising.")
     private val oldBlocking by BooleanSetting("Old Blocking", false, desc = "Holding right click with a sword shows 1.8.9's blocking pose.")
+    private val blockHit by BooleanSetting("Block Hitting", true, desc = "Swinging while blocking shows 1.7's block hit.").withDependency { oldBlocking }
 
     private val snapshot = DoubleArray(8) { Double.NaN }
     private val heldTurn = Quaternionf()
@@ -85,14 +73,16 @@ object ItemAnimations : Module(
     private var swinging = false
     private var phase = 0f
     private var lastPhase = 0f
-    private var framePhase = 0f
 
     private var checkedStack: ItemStack? = null
     private var checkedTerminator = false
 
-    private val blockTurnRight = Quaternionf().rotationXYZ(rad(-102.25), rad(13.365), rad(78.05))
-    private val blockTurnLeft = Quaternionf().rotationXYZ(rad(-102.25), rad(-13.365), rad(-78.05))
-    private const val BLOCK_SHIFT = 0.14142136f
+    // 1.8.9 transformFirstPersonItem + doBlockTransformations + old handheld firstperson display, solved against 26.3's display; exact
+    private val blockTurnRight = Quaternionf().rotationXYZ(rad(-102.252937), rad(13.238396), rad(77.747063))
+    private val blockTurnLeft = Quaternionf().rotationXYZ(rad(-102.252937), rad(-13.238396), rad(-77.747063))
+    private const val BLOCK_X = 0.061659386f
+    private const val BLOCK_Y = 0.038074652f
+    private const val BLOCK_Z = 0.20751365f
 
     init {
         on<LevelEvent.Load> {
@@ -137,7 +127,7 @@ object ItemAnimations : Module(
     private fun swingHidden(held: ItemStack?): Boolean =
         disableSwing || (disableTermSwing && held != null && holdingTerminator(held))
 
-    // Mirrors LivingEntity.getModifiedSwingDuration for the default swing.
+    // mirrors LivingEntity.getModifiedSwingDuration (default swing)
     private fun swingLength(): Int {
         val base = SwingAnimation.DEFAULT.duration()
         if (ignoreEffects) return base
@@ -189,10 +179,7 @@ object ItemAnimations : Module(
         swingStill = inPlaceSwing
         blockingNow = oldBlocking && player != null && mc.gui.screen() == null && mc.options.keyUse.isDown && !player.isUsingItem
         if (swingHidden(held)) return 0f
-        val interpolated = Mth.lerp(partialTicks, lastPhase, if (phase < lastPhase) phase + 1f else phase)
-        framePhase = interpolated
-        // The presets draw the swing themselves, so vanilla's motion is turned off.
-        return if (swingStyle == SwingStyle.DEFAULT) interpolated else 0f
+        return Mth.lerp(partialTicks, lastPhase, if (phase < lastPhase) phase + 1f else phase)
     }
 
     @JvmStatic
@@ -204,32 +191,7 @@ object ItemAnimations : Module(
             if (turnsHeld) pose.rotate(heldTurn)
             if (shiftsHeld) pose.translate(shiftX, shiftY, shiftZ)
         }
-        applySwingStyle(pose)
         return pose
-    }
-
-    /** Extra motion for the swing presets; [framePhase] is the interpolated swing progress. */
-    private fun applySwingStyle(pose: PoseStack) {
-        if (!enabled) return
-        if (swingStyle == SwingStyle.DEFAULT) return
-        if (framePhase <= 0f || framePhase >= 1f) return
-        if (swingHidden(mc.player?.mainHandItem)) return
-        val wave = Mth.sin(framePhase * PI)
-        when (swingStyle) {
-            SwingStyle.PULL_OUT -> {
-                pose.translate(0.05f * wave, 0.14f * wave, -0.3f * wave)
-                pose.rotate(Quaternionf().rotationX(-1.15f * wave))
-            }
-            SwingStyle.PICKAXE -> {
-                pose.translate(0f, -0.18f * wave, -0.32f * wave)
-                pose.rotate(Quaternionf().rotationX(1.35f * wave))
-            }
-            SwingStyle.SLASH -> {
-                pose.translate(0.28f * wave, 0.04f * wave, -0.18f * wave)
-                pose.rotate(Quaternionf().rotationY(-1.1f * wave))
-            }
-            SwingStyle.DEFAULT -> {}
-        }
     }
 
     @JvmStatic
@@ -268,12 +230,18 @@ object ItemAnimations : Module(
     @JvmStatic fun swingZ() = if (enabled) swingZ.toFloat() else 1f
 
     @JvmStatic
-    fun blockPose(pose: PoseStack, arm: HumanoidArm, stack: ItemStack, hand: InteractionHand): Boolean {
-        if (!blockingNow || hand != InteractionHand.MAIN_HAND || !stack.`is`(ItemTags.SWORDS)) return false
+    fun blocking(stack: ItemStack, hand: InteractionHand) =
+        blockingNow && hand == InteractionHand.MAIN_HAND && stack.`is`(ItemTags.SWORDS)
+
+    @JvmStatic
+    fun blockHit() = blockHit
+
+    // after applyItemArmAttackTransform when block hitting (1.7 order: swing turn, then block pose; no swing lunge)
+    @JvmStatic
+    fun blockPose(pose: PoseStack, arm: HumanoidArm) {
         val right = arm == HumanoidArm.RIGHT
-        pose.translate(if (right) -BLOCK_SHIFT else BLOCK_SHIFT, 0.08f, BLOCK_SHIFT)
+        pose.translate(if (right) -BLOCK_X else BLOCK_X, BLOCK_Y, BLOCK_Z)
         pose.rotate(if (right) blockTurnRight else blockTurnLeft)
-        return true
     }
 
     @JvmStatic

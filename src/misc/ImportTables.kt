@@ -7,22 +7,21 @@ import com.google.gson.JsonParser
 import com.google.gson.JsonPrimitive
 import java.io.File
 
-/** Other mods' settings and what they are in Engineer Client. No game classes here: [com.engineerclient.ModTakeover] reads it before the game loads. */
+// Other mods' settings -> EC equivalents. No game classes: ModTakeover reads before game load.
 object ImportTables {
-    /** Where [com.engineerclient.ModTakeover] keeps copies of the other mods' configs, under config; [PENDING] is there until they're imported. */
+    // ModTakeover's copies of other mods' configs (under config); PENDING exists until imported.
     const val IMPORTED = "engineerclient/imported"
     const val PENDING = "pending"
 
-    /** "Module" turns the module on; "Module>Setting" also turns that switch or HUD on. */
+    // "Module" enables module; "Module>Setting" also enables that switch/HUD.
     internal class Odin(val to: String, val renames: Map<String, String> = emptyMap())
 
-    /** Turns [to] on, or sets it to [value]; [loose] skips it where the module has no such setting. */
+    // loose: skip if module lacks the setting.
     internal class Step(val to: String, val value: JsonElement? = null, val loose: Boolean = false)
 
-    /** A module of ours that is several Odin modules, each one of its switches: the ones that were off in Odin stay off. */
+    // EC module = several Odin modules as switches; ones off in Odin stay off.
     private val PARTS = mapOf("LD WD Pet Keybinds" to listOf("Wardrobe Keybinds", "Loadout Keybinds", "Pet Keybinds"))
 
-    /** What to turn on (and the keybinds to take) from the copies in [dir]. */
     internal fun plan(dir: File): List<Step> {
         val steps = ArrayList<Step>()
         val odinOn = HashSet<String>()
@@ -216,7 +215,7 @@ object ImportTables {
         "campHelper" to "Blood Camp>Blood Camp Assist",
         "watcherBossBar" to "Boss Bar>Watcher Bar",
         "spiritBearTimer" to "Spirit Bear",
-        "blessingsDisplay" to "Displays",
+        "blessingsDisplay" to "Blessing Display",
         "chatEmotes" to "Chat Commands>Chat Emotes",
         "partyCommands" to "Chat Commands>Party Commands",
         "searchbar" to "Search Bar",

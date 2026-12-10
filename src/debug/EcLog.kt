@@ -9,9 +9,8 @@ import java.time.format.DateTimeFormatter
 import java.util.Timer
 import kotlin.concurrent.timerTask
 
-// One file per game session under logs/pepsi, for bug reports. Lines are
-// "HH:mm:ss.SSS<TAB>TAG<TAB>text": SESSION (version, player), MARK (/pepsi log mark notes),
-// CHAT-HIDE (lines Chat Hider hid, when Visibility logs them), TPMAZE (teleport maze).
+// One file per game session under logs/engineerclient, for bug reports. Line: "HH:mm:ss.SSS\tTAG\ttext";
+// tags: SESSION (version, player), MARK (/adm log mark), CHAT-HIDE (Chat Hider, if Visibility logs), TPMAZE.
 object EcLog {
 
     private const val KEEP = 15
@@ -24,12 +23,11 @@ object EcLog {
     var path: Path? = null
         private set
 
-    /** Open a fresh session file under [gameDir]/logs/pepsi, keeping only the last [KEEP]. */
     @Synchronized
     fun open(gameDir: Path, header: List<String>) {
         close()
         try {
-            val dir = gameDir.resolve("logs").resolve("pepsi")
+            val dir = gameDir.resolve("logs").resolve("engineerclient")
             Files.createDirectories(dir)
             val file = dir.resolve("ec-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")) + ".log")
             out = PrintWriter(Files.newBufferedWriter(file), false)
@@ -50,7 +48,7 @@ object EcLog {
     fun log(tag: String, message: String) {
         synchronized(this) {
             out?.println(LocalTime.now().format(stamp) + "\t" + tag + "\t" + message.replace('\n', ' '))
-            // flushed at most once a second, except marks
+            // Flush <=1/s, except marks.
             val now = System.currentTimeMillis()
             if (now - flushedAt > 1000 || tag == "MARK") { out?.flush(); flushedAt = now; dirty = false } else dirty = true
         }

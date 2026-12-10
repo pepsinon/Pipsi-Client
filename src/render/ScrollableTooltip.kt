@@ -34,7 +34,7 @@ object ScrollableTooltip : Module(
     private var shownFor: Slot? = null
     private var shownAt = 0L
 
-    // Taken before the screen sees it, so a scrollable menu under the tooltip stays put.
+    // consumed before the screen sees it -> scrollable menu under tooltip stays put
     private val onScroll = ScreenMouseEvents.AllowMouseScroll { _, _, _, horizontalAmount, verticalAmount ->
         if (!enabled || System.currentTimeMillis() - shownAt >= SCROLL_WINDOW_MS) return@AllowMouseScroll true
         !nudge(horizontalAmount, verticalAmount)
@@ -65,13 +65,7 @@ object ScrollableTooltip : Module(
 
     @JvmStatic
     fun place(pose: Matrix3x2fStack, x: Int, y: Int) {
-        if (!enabled) {
-            panX = 0f
-            panY = 0f
-            zoom = 1f
-            shownFor = null
-            return
-        }
+        if (!enabled) return
         val now = System.currentTimeMillis()
         val screen = mc.gui.screen()
         val slot = if (screen is AbstractContainerScreen<*>) (screen as HoveredSlotAccessor).ecHoveredSlot() else null
@@ -82,11 +76,6 @@ object ScrollableTooltip : Module(
         }
         shownFor = slot
         shownAt = now
-        // A direction switched off after having been used resets to neutral, so nothing
-        // keeps moving or scaling while its setting says it should not.
-        if (!scaling) zoom = 1f
-        if (!vertical) panY = 0f
-        if (!horizontal) panX = 0f
         val scale = zoom * baseScale
         if (panX == 0f && panY == 0f && scale == 1f) return
         pose.translate(x + panX, y + panY)

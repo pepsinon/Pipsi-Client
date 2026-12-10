@@ -13,16 +13,15 @@ object GuiTheme {
     const val SETTING_HEIGHT = 19
     const val MODULE_HEIGHT = 19
     const val DROPDOWN_HEIGHT = 17
-    const val RADIUS = 0f
+    const val RADIUS = 5f
     const val CAP = 5
     const val PADDING = 6
     const val INNER_WIDTH = ROW_WIDTH - PADDING * 2
 
     const val PANEL_BLUR = 12f
 
-    // Pepsi theme: blue, red and white on a dark navy, with square corners.
-    val background: Color get() = Color(8, 16, 30)
-    val surface: Color get() = Color(18, 32, 52)
+    val background: Color get() = Colors.gray26
+    val surface: Color get() = Colors.gray38
     val accent: Color get() = ClickGUIModule.clickGUIColor
 
     val shadow: Color = Color(0, 0, 0, 0.4f)
@@ -33,7 +32,7 @@ fun blend(from: Int, to: Int, progress: Float): Int = ARGB.srgbLerp(progress, fr
 fun Color.hoverTint(hover: Float, factor: Float = 1.3f): Int =
     if (hover <= 0f) rgba else blend(rgba, lighter(factor), hover)
 
-// The packed colour Color.brighter / darker / hsbMax would give, without making a Color each frame.
+// = Color.brighter/darker/hsbMax packed, no per-frame Color alloc.
 internal fun Color.lighter(factor: Float): Int =
     packHsb(hue, saturation, (brightness * factor.coerceAtLeast(1f)).coerceAtMost(1f), alphaFloat)
 

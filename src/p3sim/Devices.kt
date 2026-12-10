@@ -16,11 +16,7 @@ import net.minecraft.world.phys.Vec3
 import kotlin.random.Random
 import net.minecraft.world.level.block.Blocks as B
 
-/**
- * P3's four devices, server side, as Hypixel runs them: Simon Says (S1), Lights (S2), Arrow Align
- * (S3) and the target (S4). Each completes its [Station] when done; a bot doing one just marks it
- * done (the blocks show it done, as they would after a teammate).
- */
+// P3's 4 devices server-side as Hypixel runs them: SS (S1), Lights (S2), Arrow Align (S3), target i4 (S4). Each completes its Station; a bot doing one just marks it done (blocks show done, as after a teammate).
 class Devices(val phase: GoldorPhase) {
     val ss = SimonSays()
     val lights = Lights()
@@ -33,7 +29,7 @@ class Devices(val phase: GoldorPhase) {
 
     private fun station(label: String) = phase.stations.first { it.kind == Station.Kind.DEVICE && it.label == label }
 
-    /** A bot (or a start past it) did [label]: show it done. */
+    // Bot (or later start) did label: show it done.
     fun shownDone(label: String) = when (label) {
         "SS" -> ss.clear()
         "Lights" -> lights.solve()
@@ -42,25 +38,17 @@ class Devices(val phase: GoldorPhase) {
         else -> Unit
     }
 
-    /** A right click on a block: true if a device took it. */
+    // Right click on block: true if a device took it.
     fun use(pos: BlockPos): Boolean = ss.use(pos) || lights.use(pos)
 
-    // ------------------------------------------------------------------ Simon Says
-
-    /**
-     * Simon Says (S1): [SimonSaysDevice], the device as Hypixel runs it (the start button a start/reset toggle,
-     * round tasks nothing cancels, four rounds, each player's ~50 ms limiter), drawn here in the arena's
-     * blocks. A press reaches it after the presser's simulated ping. A press stays down 3 ticks; the next round
-     * 6 ticks after a round's last press. A wrong press: buttons gone 3 ticks later and a new pattern shown
-     * 26-34 ticks after that.
-     */
+    // SS (S1): SimonSaysDevice (start button = start/reset toggle, uncancellable round tasks, 4 rounds, ~50 ms limiter per player) drawn in arena blocks.
+    // Press reaches it after presser's sim ping; stays down 3t; next round 6t after round's last press. Wrong press: buttons gone 3t later, new pattern 26-34t after.
     inner class SimonSays {
         private val START = BlockPos(110, 121, 91)
         private fun buttonAt(cell: Int) = BlockPos(110, 123 - cell / 4, 92 + cell % 4)
         private fun lampAt(cell: Int) = BlockPos(111, 123 - cell / 4, 92 + cell % 4)
         private val BUTTON: BlockState get() = B.STONE_BUTTON.defaultBlockState().setValue(ButtonBlock.FACE, net.minecraft.world.level.block.state.properties.AttachFace.WALL).setValue(ButtonBlock.FACING, Direction.WEST)
 
-        /** Each presser by name, to complete the device as them (their own section times and lines). */
         private val pressers = HashMap<String, net.minecraft.server.level.ServerPlayer?>()
 
         private val device = SimonSaysDevice(object : SimonSaysDevice.Io {
@@ -92,7 +80,7 @@ class Devices(val phase: GoldorPhase) {
 
         fun use(pos: BlockPos): Boolean {
             if (pos == START) {
-                // The limiter goes by when presses reach the server: sent now, there a ping later.
+                // Limiter uses server arrival: sent now, arrives a ping later.
                 val ping = Fight.pingMs()
                 val at = System.nanoTime() / 1e6 + ping
                 Fight.afterMs(ping, "ss start") { pressStart(at) }
@@ -109,16 +97,12 @@ class Devices(val phase: GoldorPhase) {
             if (done || phase.section != 1) return
             val who = Sim.me
             pressers[who] = Sim.acting
-            // Hypixel sends no button click. A reset plays entity.enderman.teleport (vol 8, pitch 0) at the presser:
-            // in the runs looked at it came with exactly the presses that were resets (one per burst).
+            // Hypixel sends no button click. Reset plays entity.enderman.teleport (vol 8, pitch 0) at presser; in examined runs exactly on reset presses (1 per burst).
             if (device.start(who, ms) == SimonSaysDevice.Start.RESET) Sim.sound(SoundEvents.ENDERMAN_TELEPORT, 8f, 0f)
         }
 
-        /**
-         * 4 cells, no repeats, new each time. SS Luck: of 3000^|luck| draws (1 at 0, about 55 at 50%), the one with the
-         * shortest path lamp to lamp (4 neighbours in a line at 100%); bad luck the longest (corner to corner at -100%).
-         * Even all the way across: the path's 6.4 blocks on average at 0, 4.7 at 20%, 3.5 at 50%.
-         */
+        // 4 cells, no repeats, new each time. SS Luck: best of 3000^|luck| draws (1 at 0, ~55 at 50%) by shortest lamp-to-lamp path (4 in a line at 100%); bad luck = longest (corner-to-corner at -100%).
+        // Avg path 6.4 blocks at 0, 4.7 at 20%, 3.5 at 50%.
         private fun newSequence(): List<Int> {
             val luck = P3Sim.ssLuck
             val x = Math.pow(3000.0, Math.abs(luck))
@@ -127,7 +111,6 @@ class Devices(val phase: GoldorPhase) {
             return if (luck > 0) draws.minBy { path(it) } else draws.maxBy { path(it) }
         }
 
-        /** Lamp to lamp, in blocks. */
         private fun path(s: List<Int>) = s.zipWithNext().sumOf { (a, b) -> Math.hypot((a % 4 - b % 4).toDouble(), (a / 4 - b / 4).toDouble()) }
 
         private fun press(cell: Int) {
@@ -135,14 +118,11 @@ class Devices(val phase: GoldorPhase) {
             pressers[who] = Sim.acting
             val r = device.press(cell, who)
             if (r == SimonSaysDevice.Press.NONE) return
-            // Each press: note_block.pling (vol 8, pitch 4.05 as sent) at the presser, never a button click.
+            // Each press: note_block.pling (vol 8, pitch 4.05 as sent) at presser; never a button click.
             Sim.sound(SoundEvents.NOTE_BLOCK_PLING, 8f, 4.047619f)
             if (r != SimonSaysDevice.Press.WRONG) return
-            // A new show 26 or 34 ticks after the buttons vanish, in the two shapes seen: [a, b] plain (26), or a
-            // stray lamp then [a, b] (34, the stray 4-8 ticks before, median 6): a round 1 show, then a round 2
-            // one with a new pattern, as a skip shows it. The old buttons come back 1-4 ticks into each show
-            // (stale: they press, nothing counts), and a lamp lighting takes its own.
-            // SS Luck: the quick one (26, no stray) more often, always at 100%; bad luck the slow one.
+            // New show 26t after buttons vanish (plain [a,b]), or 34t w/ stray lamp 4-8t (median 6) before [a,b] (round-1 show then round-2 w/ new pattern, as a skip shows).
+            // Old buttons return stale 1-4t into each show (pressable, count nothing); a lamp lighting takes its own. SS Luck: quick one more often (always at 100%), bad luck the slow one.
             val plain = Random.nextDouble() < 0.5 + 0.5 * P3Sim.ssLuck
             val stale = { device.after(1 + Random.nextInt(4)) { device.buttonsBack() } }
             if (plain) device.after(3 + 26) { device.showRound(2); stale() }
@@ -154,21 +134,14 @@ class Devices(val phase: GoldorPhase) {
         }
     }
 
-    // ------------------------------------------------------------------ Lights
-
-    /**
-     * Lights: 20 levers (x58-62, y133-136, z142) over 20 lamps (z143), all off at the start.
-     * A lamp is lit while any lever in its plus (itself and the four next to it)
-     * is on: an OR, not a toggle. Levers flick any time (players pre-do it in Maxor); a click in S2
-     * with all 20 lamps lit is the device done, even one that turns a lever off. ADM's six are
-     * the solution from all off.
-     */
+    // Lights (S2): 20 levers x58-62 y133-136 z142 over lamps z143, all off at start. Lamp lit while any lever in its plus is on (OR, not toggle).
+    // Levers flick any time (pre-done in Maxor); a click in S2 with all 20 lit completes it, even one turning a lever off. right = ADM's 6-lever solution from all off.
     inner class Lights {
         private val right = setOf(58 to 133, 58 to 136, 60 to 134, 60 to 135, 62 to 133, 62 to 136)
         private val levers = (58..62).flatMap { x -> (133..136).map { y -> x to y } }
         private val on = HashSet<Pair<Int, Int>>()
 
-        /** Pre-done (as in Maxor): every lamp lit, one click in S2 finishes it. */
+        // Pre-done (as in Maxor): all lit; one click in S2 finishes.
         fun place() { on.clear(); on += right; draw() }
 
         fun solve() { on.clear(); on += right; draw() }
@@ -182,7 +155,7 @@ class Devices(val phase: GoldorPhase) {
             if (st != null && st.hasProperty(LeverBlock.POWERED)) Blocks.set(lever, st.setValue(LeverBlock.POWERED, (x to y) in on))
             val lampPos = BlockPos(x, y, 143)
             val lit = lamp(x, y)
-            // A lamp lights in the lever's tick and goes dark 3 (usually) or 4 ticks after it.
+            // Lamp lights in lever's tick, goes dark 3 (usually) or 4t after.
             if (lit || lampOffDelay <= 0) Blocks.set(lampPos, B.REDSTONE_LAMP.defaultBlockState().setValue(RedstoneLampBlock.LIT, lit))
             else Fight.later(lampOffDelay, "lamp off") {
                 if (phase === Fight.phase && !lamp(x, y)) Blocks.set(lampPos, B.REDSTONE_LAMP.defaultBlockState().setValue(RedstoneLampBlock.LIT, false))
@@ -191,10 +164,7 @@ class Devices(val phase: GoldorPhase) {
 
         fun isLever(pos: BlockPos) = pos.z == 142 && (pos.x to pos.y) in levers
 
-        /**
-         * A click on a lever, 1 tick after the click the lever changes (sound with it), the credit line 2 after it.
-         * A LEFT click toggles nothing but completes the device the same way.
-         */
+        // Lever changes 1t after click, credit line 2t after. LEFT click toggles nothing but completes the same way.
         fun use(pos: BlockPos, left: Boolean = false): Boolean {
             if (!isLever(pos)) return false
             Fight.afterPing("lights lever") {
@@ -203,7 +173,7 @@ class Devices(val phase: GoldorPhase) {
                 var credit = false
                 Fight.later(1, "lights lever") {
                     if (phase !== Fight.phase || st.done) return@later
-                    // Checked before the toggle: a completing click that turns a lever off still counts (the lamp lags).
+                    // checked before toggle: completing click that turns a lever off still counts (lamp lags)
                     val wasLit = allLit()
                     val k = pos.x to pos.y
                     if (!left) {
@@ -211,35 +181,28 @@ class Devices(val phase: GoldorPhase) {
                         draw(if (Random.nextInt(6) == 0) 4 else 3)
                         Sim.sound(SoundEvents.LEVER_CLICK, 0.3f, if (k in on) 0.5873016f else 0.4920635f, Vec3.atCenterOf(pos), net.minecraft.sounds.SoundSource.BLOCKS)
                     }
-                    // In S2, or pre-done from S1 (as the bots do it).
+                    // in S2, or pre-done from S1 (bots do)
                     credit = phase.section in 1..2 && (wasLit || (!left && allLit()))
                 }
-                // A left click is processed twice on Hypixel: the completion line goes out twice in one tick, counted once.
+                // Hypixel processes left click twice: completion line twice in one tick, counted once.
                 Fight.later(2, "lights credit") { if (credit && phase === Fight.phase && !st.done) st.complete(Sim.me, twice = left) }
             }
             return true
         }
     }
 
-    /** A LEFT click on a lever (SimItems.clientHitBlock): true if it is one of the P3 levers. */
+    // LEFT click on lever (SimItems.clientHitBlock): true if a P3 lever.
     fun leftClick(pos: BlockPos): Boolean {
         phase.leverAt(pos)?.let { st -> Fight.afterPing("lever") { phase.pullLever(st, Sim.me, left = true) }; return true }
         return lights.use(pos, left = true)
     }
-
-    // ------------------------------------------------------------------ Arrow Align
-
-    /**
-     * Arrow Align (S3): item frames at x=-2, y120-124, z75-79 (index (y-120) + (z-75)*5), only on
-     * one of ADM's nine layouts' arrow cells plus its few extra (non-arrow) frames, never on the
-     * other cells. It starts solved but for the arrow nearest the bottom left; a click turns one +1. Frames turn
-     * any time (pre-dev); the device line comes in the same tick as the solving click, before S3 too.
-     */
+    // Arrow Align (S3): frames at x=-2 y120-124 z75-79 (index (y-120)+(z-75)*5), only on one of ADM's 9 layouts' arrow cells + its extra non-arrow frames.
+    // Starts solved except arrow nearest bottom-left; click = +1 rotation. Frames turn any time (pre-dev); device line comes in solving click's tick, even before S3.
+    // even before S3.
     inner class Arrows {
         private val frames = HashMap<Int, ItemFrame>()
         private var solution = SOLUTIONS[0]
 
-        /** The board as it stood before terms ([showIdle]: frames turned since stay turned), else a new one. */
         fun place() {
             remove()
             val b = idleBoard?.takeIf { it.frames.values.none { f -> f.isRemoved } } ?: newBoard()
@@ -250,12 +213,11 @@ class Devices(val phase: GoldorPhase) {
 
         fun remove() { frames.values.forEach { it.discard() }; frames.clear() }
 
-        /** The device is done (a click of yours, or a teammate): every frame cell of the layout lights. */
         private fun lightWall() {
             for (i in frames.keys) Blocks.set(-3, 120 + i % 5, 75 + i / 5, B.SEA_LANTERN.defaultBlockState())
         }
 
-        /** A teammate's clicks, one frame per tick, not every frame in one tick. */
+        // Teammate's clicks: one frame per tick, not all at once.
         fun solve() {
             lightWall()
             var delay = 0
@@ -269,13 +231,12 @@ class Devices(val phase: GoldorPhase) {
             }
         }
 
-        /** A click on [frame]: true if it is one of ours. */
         fun use(frame: ItemFrame): Boolean {
             val i = frames.entries.firstOrNull { it.value === frame }?.key ?: return false
             Fight.afterPing("arrow") {
                 val st = station("Arrows")
                 if (st.done) return@afterPing
-                // An extra (Start/End) frame turns as well; it never counts toward the solution.
+                // extra (Start/End) frame turns too; never counts toward solution
                 if (solution[i] < 0) {
                     frame.setRotation((frame.rotation + 1) % 8)
                     Sim.sound(SoundEvents.ITEM_FRAME_ROTATE_ITEM, 1f, 1f, frame.position(), net.minecraft.sounds.SoundSource.PLAYERS)
@@ -291,36 +252,20 @@ class Devices(val phase: GoldorPhase) {
         fun owns(e: net.minecraft.world.entity.Entity) = frames.values.any { it === e }
     }
 
-    // ------------------------------------------------------------------ the target
-
-    /**
-     * The target ("i4"): stand on the plate (63, 127, 35) and shoot the target block of the 3x3 at x64-68, y126-130,
-     * z50. Live from P3's start, not only in S4 (an early finish counts in S4 via
-     * GoldorPhase.complete). Each run is a random order of the 9 cells. As on Hypixel's main server:
-     * the next cell is the target the moment the last one is hit, and a later
-     * arrow in that same tick can hit it too (arrows tick in spawn order, so only a later one); but it only shows
-     * (emerald) on a per-attempt 10-tick grid while someone is on the plate, 1-10 ticks after. A hit on the shown one
-     * turns it blue at once. A target hit before it showed counts and
-     * changes no block, so the board (and ADM's solver, which only sees blocks) never lights it: 7-8 lights for 9
-     * hits is usual. Off the plate, on the grid: the lit one goes blue and progress resets. Done, the board stays
-     * all blue terracotta (all emerald would read as 9 new targets to ADM).
-     */
+    // Target i4: stand on PLATE, shoot target of 3x3 at x64-68 y126-130 z50. Live from P3 start (early finish counts in S4 via GoldorPhase.complete). Random order of 9 cells per run. As Hypixel main:
+    // next cell is target the instant last is hit (later arrow same tick can hit it; arrows tick in spawn order), but shows (emerald) only on per-attempt 10t grid while someone on plate, 1-10t after. Hit on shown -> blue at once.
+    // Hit before shown counts, changes no block -> board (and ADM's block-only solver) never lights it: 7-8 lights for 9 hits usual. Off plate on grid: lit -> blue, progress reset.
+    // Done: board stays all blue terracotta (all emerald would read as 9 new targets to ADM).
     inner class Target {
         val PLATE = BlockPos(63, 127, 35)
         private val blocks = (0 until 9).map { BlockPos(64 + (it % 3) * 2, 126 + (it / 3) * 2, 50) }
-        /** The cell showing emerald, or -1. */
+        // cell showing emerald, -1 none
         private var lit = -1
         private var hits = 0
         private var order = (0 until 9).shuffled()
-        /**
-         * This attempt's grid phase: lights land on t ≡ grid (mod 10) server ticks, a new phase each attempt (Hypixel
-         * recordings: 98% of lights on their attempt's phase, 5 of 8 back-to-back attempts on a different one).
-         */
+        // Lights land on server t ≡ grid (mod 10), new phase each attempt (Hypixel recordings: 98% of lights on phase; 5/8 back-to-back attempts on a different one).
         private var grid = Random.nextInt(10)
-        /**
-         * This attempt's first emerald has shown. Before it, a strike on the (hidden) first target does not count, as
-         * on Hypixel (4 of 22 recorded first targets struck early stayed unlit, 4.0 expected if ignored).
-         */
+        // Before first emerald, strike on hidden first target doesn't count (Hypixel: 4/22 early-struck first targets stayed unlit; 4.0 expected if ignored).
         private var shownOnce = false
 
         fun place() { reset(); blocks.forEach { Blocks.set(it, B.DYED_TERRACOTTA.blue().defaultBlockState()) } }
@@ -328,13 +273,12 @@ class Devices(val phase: GoldorPhase) {
 
         private fun reset() { lit = -1; hits = 0; order = (0 until 9).shuffled(); grid = Random.nextInt(10); shownOnce = false }
 
-        /** The cell that is the target now (shown or not), or -1 when done. */
         private val current get() = if (hits < 9) order[hits] else -1
 
         private var held = false
         private var offAt = -1
 
-        /** The plate's power: it releases 1-10 ticks after you step off (0-10 measured). */
+        // Plate releases 1-10t after stepping off (measured 0-10).
         fun onPlate(): Boolean {
             if (rawOnPlate()) { held = true; offAt = -1 }
             else if (held) {
@@ -344,18 +288,17 @@ class Devices(val phase: GoldorPhase) {
             return held
         }
 
-        /** Who last stood on the plate: the device is theirs when it's done. */
+        // Last on plate: device credited to them.
         private var plateBy: String? = null
 
-        /** The i4 bot on the plate (its name), doing it: the board runs for it as for a player. Set by Party each tick. */
+        // i4 bot on plate (name): board runs for it as for a player. Set by Party each tick.
         var botOn: String? = null
 
-        /** The cell showing emerald now (to shoot at), or null. */
         val shown: BlockPos? get() = if (lit >= 0) blocks[lit] else null
 
         private fun rawOnPlate(): Boolean {
             botOn?.let { plateBy = it; return true }
-            // A pressure plate: pressed while someone's box overlaps its block (feet within its lower quarter).
+            // pressed while someone's box overlaps block (feet within lower quarter)
             val p = Sim.players().firstOrNull { pl ->
                 val b = pl.boundingBox
                 b.maxX > PLATE.x && b.minX < PLATE.x + 1 && b.maxZ > PLATE.z && b.minZ < PLATE.z + 1 && b.minY >= PLATE.y - 0.01 && b.minY < PLATE.y + 0.25
@@ -364,12 +307,7 @@ class Devices(val phase: GoldorPhase) {
             return true
         }
 
-        /**
-         * End of each tick, for the next one: Hypixel lights before the arrows move, so a target drawn by a hit shows
-         * 1-10 ticks later, never in the hit's own tick (a hit on a grid tick waits the full 10). The device itself is
-         * never late: a hit counts on the current target whether it shows yet or not ([hit]), and a shown one goes
-         * blue at once.
-         */
+        // End of tick, for next: Hypixel lights before arrows move -> target drawn by a hit shows 1-10t later, never in hit's tick (hit on grid tick waits full 10). Device never late: hit counts on current target shown or not; shown one -> blue at once.
         fun tick() {
             val st = station("Target")
             onPlate()
@@ -388,17 +326,13 @@ class Devices(val phase: GoldorPhase) {
             Blocks.set(blocks[lit], B.EMERALD_BLOCK.defaultBlockState())
         }
 
-        /**
-         * An arrow (or a bow's shot) hit block [pos]: if it is the target - shown or not yet - it counts, once the
-         * attempt's first emerald has shown. Only a shown one goes back to blue. The arrow's own vanilla
-         * `entity.arrow.hit` is the only sound.
-         */
+        // Arrow/bow hit at pos: counts if current target (shown or not) once first emerald shown; only shown one reverts to blue. Only sound = arrow's vanilla entity.arrow.hit.
         fun hit(pos: BlockPos) {
             val st = station("Target")
             if (st.done || current < 0 || pos != blocks[current]) return
-            // Nothing counts before the attempt's first emerald.
+            // nothing counts before attempt's first emerald
             if (!shownOnce) return
-            // The board runs while someone is on the plate (or a target is up or under way).
+            // board runs while someone on plate (or target up/pending)
             if (lit < 0 && hits == 0 && !onPlate()) return
             if (lit == current) { Blocks.set(pos, B.DYED_TERRACOTTA.blue().defaultBlockState()); lit = -1 }
             hits++
@@ -409,16 +343,13 @@ class Devices(val phase: GoldorPhase) {
     }
 
     companion object {
-        /** An Arrow Align board up: its layout and frames (by index (y-120) + (z-75)*5). */
+        // frames by index (y-120)+(z-75)*5
         class Board(val layout: Int, val frames: Map<Int, ItemFrame>)
 
-        /** The board shown before terms ([showIdle]), for the next P3's Arrow Align to take over. */
+        // Board shown pre-terms (showIdle); next P3's Arrow Align takes it over.
         private var idleBoard: Board? = null
 
-        /**
-         * The 2nd and 3rd devices as a run has them before terms start (Lights pre-done, Arrow Align up but for one
-         * arrow), at every Stop and start: not blank until Goldor's line (some do them right as terms start).
-         */
+        // Devices 2+3 as runs have them before terms (Lights pre-done, Arrow Align up but one arrow) at every Stop and start; not blank until Goldor's line (some do them right as terms start).
         fun showIdle() {
             idleBoard?.frames?.values?.forEach { it.discard() }
             idleBoard = null
@@ -433,15 +364,10 @@ class Devices(val phase: GoldorPhase) {
             idleBoard = newBoard()
         }
 
-        /**
-         * A new Arrow Align board: frames only on one of ADM's nine layouts' arrow cells plus its few extra (non-arrow)
-         * frames, all solved but the arrow nearest the bottom left; and its back wall (x -3, the board's own y/z): sea
-         * lanterns on the layout's frame cells, blue terracotta elsewhere. At the start every wool cell is lit, an arrow
-         * cell only about one in eight (in practice one already turned right), no other cell ever; it does not follow
-         * clicks. On completion every frame cell (6-15 of them) goes lantern in one tick.
-         */
+        // New board: frames only on layout's arrow cells + extras, all solved but arrow nearest bottom-left. Back wall x=-3 (board's y/z): sea lantern on layout frame cells, blue terracotta elsewhere.
+        // Start: every wool cell lit, arrow cell ~1/8 (in practice one already right), nothing else; doesn't follow clicks. Completion: all frame cells (6-15) -> lantern in one tick.
         private fun newBoard(): Board {
-            // Layouts 1-8 come about equally often; ADM's layout 0 has not been seen on Hypixel.
+            // Layouts 1-8 ~equally often; ADM layout 0 never seen on Hypixel.
             val layout = (1 until SOLUTIONS.size).random()
             val solution = SOLUTIONS[layout]
             val frames = HashMap<Int, ItemFrame>()
@@ -455,7 +381,7 @@ class Devices(val phase: GoldorPhase) {
                     f.setItem(ItemStack(Items.ARROW), false)
                     f.setRotation(solution[i])
                 } else f.setItem(
-                    // Hypixel names them: "Start" (green) on the lime wool, "End" (red) on the red, non-italic.
+                    // Hypixel names: "Start" (green) on lime wool, "End" (red) on red; non-italic.
                     if (wool == true) Terminals.named(Items.WOOL.lime(), "Start", color = net.minecraft.ChatFormatting.GREEN)
                     else Terminals.named(Items.WOOL.red(), "End", color = net.minecraft.ChatFormatting.RED), false)
                 frames[i] = Sim.spawn(f)
@@ -464,13 +390,13 @@ class Devices(val phase: GoldorPhase) {
                 val lit = i in frames && (solution[i] < 0 || Random.nextInt(8) == 0)
                 Blocks.set(-3, 120 + i % 5, 75 + i / 5, (if (lit) B.SEA_LANTERN else B.DYED_TERRACOTTA.blue()).defaultBlockState())
             }
-            // All solved but one: the arrow nearest the bottom left as you face it (y 120, z 79), one click off.
+            // All solved but arrow nearest bottom-left as faced (y 120, z 79), one click off.
             frames.entries.filter { solution[it.key] >= 0 }.minByOrNull { (j, _) -> val dy = j % 5; val dz = 4 - j / 5; dy * dy + dz * dz }
                 ?.let { (j, f) -> f.setRotation((solution[j] + 7) % 8) }
             return Board(layout, frames)
         }
 
-        /** ADM's Arrow Align layouts: each frame's rotation, -1 = no arrow. */
+        // ADM Arrow Align layouts: rotation per frame index, -1 = no arrow.
         val SOLUTIONS = listOf(
             listOf(7, 7, -1, -1, -1, 1, -1, -1, -1, -1, 1, 3, 3, 3, 3, -1, -1, -1, -1, 1, -1, -1, -1, 7, 1),
             listOf(-1, -1, 7, 7, 5, -1, 7, 1, -1, 5, -1, -1, -1, -1, -1, -1, 7, 5, -1, 1, -1, -1, 7, 7, 1),
@@ -483,11 +409,7 @@ class Devices(val phase: GoldorPhase) {
             listOf(-1, -1, -1, -1, -1, -1, 1, -1, 1, -1, 7, 1, 7, 1, 3, 1, -1, 1, -1, 1, -1, -1, -1, -1, -1),
         )
 
-        /**
-         * Each layout's extra (non-arrow) frames, ADM index to their item: true = lime wool (a
-         * path's start), false = red wool (its end). The same cells and wool in every run of a layout
-         * Layout 0 has not been seen on Hypixel; it keeps layout 2's, whose shape it shares.
-         */
+        // Extra (non-arrow) frames per layout: ADM index -> true lime wool (path start) / false red wool (end); identical every run of a layout. Layout 0 unseen on Hypixel: uses layout 2's (same shape).
         val EXTRAS: List<Map<Int, Boolean>> = listOf(
             mapOf(2 to false, 22 to false),
             mapOf(5 to true, 15 to true, 14 to false),

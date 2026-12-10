@@ -1,53 +1,35 @@
 package com.engineerclient.practice
 
-/**
- * Simon Says (F7 P3's first device) as Hypixel runs it since the October 2026 update, as measured from recorded
- * runs. One device, shared by SS Practice and the P3 Sim: each draws its lamps and buttons its own way ([Io]) and
- * calls [tick] once a server tick, after that tick's presses.
- *
- * The start button is a start/reset toggle:
- *  - an accepted press while stopped starts it: a fresh pattern is drawn at once, and a round task is due
- *    [ROUND_DELAY] ticks later;
- *  - an accepted press while started resets it: round 0, lamps off, buttons gone. A reset doesn't cancel the
- *    round tasks already due, nor the shows they started.
- * A round task adds a round and shows that many lamps, or past [MAX_ROUNDS] completes the device.
- *
- * Each player's presses pass a limiter of about 50 ms ([LIMIT_MS]); a dropped press does nothing at all.
- *
- * A show (round task): every lamp off and every button gone, then lamp j at [Io.lampTick] j (8j in the game)
- * lights the pattern's cell j as it is THEN (a later start redraws it) and takes its button; each lamp goes
- * out 8 ticks after it lit; the buttons come back after the last lamp's tick + 10, except under lit lamps.
- * When several shows are running, the buttons come back on the first one's timer while the last one (the
- * round to put in) may still be lighting.
- */
+// Simon Says (F7 P3 device 1) as Hypixel runs it since Oct 2026 update, measured from recorded runs. Shared by SS Practice + P3 Sim (each draws via Io);
+// tick() once per server tick after that tick's presses.
+// Start button = start/reset toggle: accepted press while stopped -> fresh pattern at once, round task due ROUND_DELAY t later;
+// while started -> reset (round 0, lamps off, buttons gone); reset does NOT cancel round tasks already due nor shows they started.
+// Round task: round+1 and show that many lamps; past MAX_ROUNDS completes device. Per-player limiter ~50 ms (LIMIT_MS); dropped press does nothing.
+// Show: all lamps off + buttons gone; lamp j at Io.lampTick(j) (8j) lights pattern cell j as it is THEN (later start redraws) and takes its button;
+// each lamp off 8t after lit; buttons back at last lamp tick + 10, except under lit lamps.
+// Several shows running: buttons return on FIRST one's timer while LAST (round to enter) may still be lighting.
 class SimonSaysDevice(private val io: Io) {
 
     interface Io {
-        /** A new pattern: [MAX_ROUNDS] different cells (0-15: row from the top, column left to right). */
+        // MAX_ROUNDS distinct cells 0-15 (row from top, col left->right)
         fun newSequence(): IntArray
         fun lamp(cell: Int, on: Boolean)
         fun button(cell: Int, up: Boolean, pressed: Boolean)
-        /** When lamp [j] of a show lights, in ticks from its start: 8 apart in the game. */
         fun lampTick(j: Int): Int = 8 * j
-        /** The buttons are back and pressing counts, for [round]. */
         fun opened(round: Int) {}
-        /** Done: [by] gets the credit. */
         fun completed(by: String)
     }
 
     enum class Start { STARTED, RESET, DROPPED, IGNORED }
+    // NONE: button absent or still down; IDLE: no round being entered; ROUND: right + round's last -> next round/done in NEXT_ROUND_DELAY t
     enum class Press {
-        /** The button isn't there, or is still down from the last press: nothing happens. */
         NONE,
-        /** Pressed, but no round is being put in. */
         IDLE,
         RIGHT,
-        /** Right, and the round's last: the next round (or done) in [NEXT_ROUND_DELAY] ticks. */
         ROUND,
         WRONG,
     }
 
-    /** The tick a press now is handled in; [tick] runs this tick's tasks and moves on. */
     var now = 0L
         private set
 
@@ -56,13 +38,11 @@ class SimonSaysDevice(private val io: Io) {
     private var gen = 0
     private var order = 0L
 
-    /** Runs [run] [ticks] ticks from now (0: in this tick's tasks). Only [clear] drops it. */
+    // 0 = this tick's tasks; only clear() drops it
     fun after(ticks: Int, run: () -> Unit) { jobs += Job(now + ticks.coerceAtLeast(0), gen, order++, run) }
 
-    /** Rounds shown since the last reset: the round being put in. */
     var round = 0
         private set
-    /** The toggle: the next accepted start press resets. */
     var started = false
         private set
     var done = false
@@ -70,10 +50,8 @@ class SimonSaysDevice(private val io: Io) {
     var sequence = IntArray(MAX_ROUNDS)
         private set
     private var lastStarter = ""
-    /** The buttons are up for [round] and presses count. */
     var accepting = false
         private set
-    /** How many of the round are pressed. */
     var next = 0
         private set
 
@@ -81,7 +59,7 @@ class SimonSaysDevice(private val io: Io) {
     private val up = BooleanArray(16)
     private val downUntil = LongArray(16)
 
-    /** The newest show's cells so far, as they light: what a solver shows (an older show's lamps never). */
+    // newest show's cells as they light (what a solver shows; older shows' never)
     val shown = ArrayList<Int>()
     private var showId = 0
 
@@ -89,12 +67,10 @@ class SimonSaysDevice(private val io: Io) {
     private val lastPress = HashMap<String, Last>()
     private val random = java.util.Random()
 
-    /** The cell to press next, while a round is being put in. */
     fun due(): Int? = if (accepting && next < round) sequence[next] else null
 
     fun pressable(cell: Int) = up[cell] && downUntil[cell] <= now
 
-    /** Runs this tick's tasks (after its presses), then moves to the next tick. */
     fun tick() {
         while (true) {
             val due = jobs.filter { it.at <= now }
@@ -105,10 +81,7 @@ class SimonSaysDevice(private val io: Io) {
         now++
     }
 
-    /**
-     * A start button press by [who], arriving at [ms] (any ms clock, the same for all their presses).
-     * [limit] false: no limiter (a replay of presses already accepted).
-     */
+    // ms: any clock, same for all of who's presses. limit false = replay of already-accepted presses
     fun start(who: String, ms: Double, limit: Boolean = true): Start {
         if (done) return Start.IGNORED
         if (limit && !limiter(who, ms)) return Start.DROPPED
@@ -125,7 +98,7 @@ class SimonSaysDevice(private val io: Io) {
     }
 
     private fun limiter(who: String, ms: Double): Boolean {
-        // When it reaches the server: a little noise on top, the network's.
+        // server arrival = ms + network noise
         val at = ms + random.nextGaussian() * JITTER_MS
         val last = lastPress[who]
         if (last != null) {
@@ -149,10 +122,7 @@ class SimonSaysDevice(private val io: Io) {
         startShow()
     }
 
-    /**
-     * A round shown with no start press: a fresh pattern and round [n] at once (after a wrong press, or a
-     * practice mode that starts on a round). The toggle is left as it is.
-     */
+    // round shown w/o start press: fresh pattern, round n at once (after wrong press, or practice mode starting on a round); toggle untouched
     fun showRound(n: Int) {
         if (done) return
         sequence = io.newSequence()
@@ -181,10 +151,7 @@ class SimonSaysDevice(private val io: Io) {
         after(io.lampTick(n) + 10) { buttonsBack(accept = true) }
     }
 
-    /**
-     * Every button back but under lit lamps. [accept]: presses count from now (with a round shown); else they
-     * only press (the stale buttons of a restart after a wrong press).
-     */
+    // all buttons back except under lit lamps. accept false: stale buttons of restart after wrong press, presses don't count
     fun buttonsBack(accept: Boolean = false) {
         for (c in 0 until 16) if (!lit[c]) setButton(c, true)
         if (accept && round >= 1 && !accepting && !done) {
@@ -204,7 +171,6 @@ class SimonSaysDevice(private val io: Io) {
         io.completed(by)
     }
 
-    /** A grid button press by [who]. */
     fun press(cell: Int, who: String): Press {
         if (!pressable(cell)) return Press.NONE
         io.button(cell, true, true)
@@ -218,13 +184,13 @@ class SimonSaysDevice(private val io: Io) {
             after(NEXT_ROUND_DELAY) { nextRound(who) }
             return Press.ROUND
         }
-        // Wrong: back to round 0 and stopped; the buttons go 3 ticks later.
+        // wrong: round 0, stopped; buttons go 3t later
         accepting = false; next = 0; started = false; round = 0
         after(3) { for (c in 0 until 16) setButton(c, false) }
         return Press.WRONG
     }
 
-    /** Everything off and forgotten, tasks and shows included: a new device. */
+    // full wipe incl tasks/shows: new device
     fun clear() {
         gen++
         jobs.clear()
@@ -250,15 +216,13 @@ class SimonSaysDevice(private val io: Io) {
     }
 
     companion object {
-        /** Rounds since Hypixel's October 2026 update (5 before). */
+        // 5 before Hypixel Oct 2026 update
         const val MAX_ROUNDS = 4
-        /** A start press's round task: 4 ticks after the tick it's handled in (5 after its echo). */
+        // start press -> round task: 4t after handling tick (5 after echo). NEXT_ROUND_DELAY: round's last right press -> next show.
+        // LIMIT_MS: press reaching server closer than this after last accepted is dropped. JITTER_MS: per-press arrival noise
         const val ROUND_DELAY = 4
-        /** A round's last right press to the next round's show. */
         const val NEXT_ROUND_DELAY = 6
-        /** The limiter: a player's press reaching the server closer than this after their last accepted one. */
         const val LIMIT_MS = 49.0
-        /** Arrival noise per press (ms). */
         const val JITTER_MS = 6.0
     }
 }

@@ -11,10 +11,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * Odin's Arrows Device works its aim positions out for a Terminator only, as cubes. While i4 Aim ({@link I4Aims}) is on
- * it draws the spots for the bow you hold itself, so Odin gets none to draw; its target highlight stays.
- */
+// Odin ArrowsDevice computes aims for Terminator only (cubes). i4 Aim (I4Aims) on -> it draws spots for held bow itself,
+// Odin gets empty list; Odin target highlight stays
 @Pseudo
 @Mixin(targets = "com.adm.features.impl.boss.ArrowsDevice", remap = false)
 public class ArrowsDeviceAimMixin {
@@ -23,7 +21,6 @@ public class ArrowsDeviceAimMixin {
         try {
             if (I4Aims.replacesOdinAims()) cir.setReturnValue(new ArrayList<>());
         } catch (Throwable ignored) {
-            // Odin's own, then.
         }
     }
 }

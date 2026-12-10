@@ -14,15 +14,9 @@ import com.adm.utils.skyblock.dungeon.DungeonClass
 import com.adm.utils.skyblock.dungeon.DungeonUtils
 import net.minecraft.world.entity.boss.wither.WitherBoss
 
-/**
- * Left Click Mage: a mage's left click fires the Mage Staff beam, but with a boss inside melee reach the click lands
- * as a melee hit on it instead and the beam's damage is lost. A title as soon as you come within melee reach of a
- * wither boss (Maxor, Storm, Goldor, Necron), as Mage only, and again every [repeatTicks] while you stay there.
- *
- * Melee reach is your own entity interaction range (3 blocks) from your eyes to the nearest point of the wither's
- * hitbox, the same test the game makes before a left click hits an entity. Witherborn withers and the Wither Miners
- * round the arena don't count.
- */
+// Left Click Mage: boss in melee reach -> left click lands as melee hit, Mage Staff beam dmg lost. Title on entering reach of wither boss
+// (Maxor/Storm/Goldor/Necron), Mage only, repeat every repeatTicks. reach = own entity interaction range (3) eye -> nearest hitbox point,
+// same test game uses before left-click hit. Witherborn withers + Wither Miners excluded.
 object LcmMeleeWarning {
     private val on = BooleanSetting("LCM Melee Warning", false, desc = "As Mage in boss: a title while a wither boss is in melee range.")
     private val playSoundSetting = BooleanSetting("Melee Warning Sound", true, desc = "Play the alert sound with the title.").withDependency { on.value }
@@ -32,7 +26,6 @@ object LcmMeleeWarning {
 
     private const val TITLE = "§c§lMELEE RANGE!"
 
-    /** Ticks since the last warning. */
     private var sinceAlert = Int.MAX_VALUE
 
     private fun reset() { sinceAlert = Int.MAX_VALUE }

@@ -17,17 +17,17 @@ import com.adm.utils.skyblock.dungeon.Floor
 import com.engineerclient.party.PartyChat
 import net.minecraft.world.scores.DisplaySlot
 
-/** The class to play alone on [floor], if you're on another. */
+// Class to play alone on floor, if playing another.
 internal fun soloClass(floor: Floor, playing: DungeonClass): DungeonClass? = when (floor) {
     Floor.M7 -> DungeonClass.ARCHER
     Floor.F7 -> DungeonClass.MAGE
     else -> null
 }.takeIf { playing != DungeonClass.EMPTY && playing != it }
 
-// Only the green room's lines have a level: in the run it's health.
+// Only green-room lines carry "[Lv"; in-run it's health.
 private val READY_LINE = Regex("^\\[([ABHMT])] (\\w{1,16}) \\[Lv")
 
-/** Who plays what, from the green room's sidebar: the tab list says EMPTY until the run starts. */
+// From green-room sidebar: tab list shows EMPTY until run starts.
 internal fun greenRoomClasses(lines: List<String>): Map<String, DungeonClass> = buildMap {
     for (line in lines) {
         val (letter, name) = READY_LINE.find(line)?.destructured ?: continue
@@ -38,11 +38,11 @@ internal fun greenRoomClasses(lines: List<String>): Map<String, DungeonClass> = 
 internal fun duplicates(classes: Map<String, DungeonClass>): Map<DungeonClass, List<String>> =
     classes.keys.groupBy { classes.getValue(it) }.filterValues { it.size > 1 }
 
-/** Each duplicate class once, and all there still are as a countdown starts. */
 internal class DuplicateReminder {
     private val warned = HashSet<DungeonClass>()
     private var counting = false
 
+    // Each dupe class once; all again when countdown starts.
     fun due(dupes: Map<DungeonClass, List<String>>, countdown: Boolean): Map<DungeonClass, List<String>> {
         val started = countdown && !counting
         counting = countdown
@@ -87,7 +87,7 @@ object ClassWarning : Module(
             if (classes.isEmpty()) return@on
             val countdown = lines.any { it.startsWith("Starting in") }
             if (duplicate) checkDuplicates(classes, countdown)
-            // A party is still on its way in until the countdown.
+            // Party still arriving until countdown.
             if (PartyUtils.members.size <= 1 || countdown) checkSolo(classes)
         }
     }

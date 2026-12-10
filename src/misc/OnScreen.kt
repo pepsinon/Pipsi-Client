@@ -3,25 +3,21 @@ package com.engineerclient.misc
 import com.engineerclient.EngineerClient.mc
 import com.adm.features.ModuleManager
 
-/**
- * ADM's HUDs never off screen (HudOnScreenMixin): ADM's HUD editor pulls the HUDs onto the screen when it opens and
- * as you move or resize one, but in play each is drawn where it was saved, so a smaller window, a bigger GUI scale or a HUD grown wider could leave it off screen
- * until the editor was opened. Each is drawn clamped to the screen (as the editor would put it), its saved place left
- * as it is: back where it was once there's room.
- */
+// HudOnScreenMixin wraps ADM's in-play HUD draw. ADM clamps only in its editor; in play smaller window/bigger GUI scale/wider HUD can go off screen.
+// Draw clamped (as editor would), then restore saved positions: back in place once there's room.
 object OnScreen {
 
+    // triples (index, savedX, savedY) of HUDs moved this draw
+    // triples (index, savedX, savedY) of HUDs moved this draw
     private var moved = IntArray(48)
 
-    /** Runs [draw] (ADM drawing the HUDs in play) with each HUD inside the screen, then puts the saved places back. */
     @JvmStatic
     fun hudsOnScreen(draw: Runnable) {
         val width = mc.window.guiScaledWidth
         val height = mc.window.guiScaledHeight
-        // A minimised window has no size: leave every HUD where it is.
+        // minimised window: size 0, leave HUDs
         if (width <= 0 || height <= 0) return draw.run()
         val settings = ModuleManager.hudSettingsCache
-        // Only the HUDs that had to move are kept, as (index, x, y).
         var n = 0
         for (i in settings.indices) {
             val setting = settings[i]

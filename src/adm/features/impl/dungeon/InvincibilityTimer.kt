@@ -10,6 +10,7 @@ import com.adm.events.GuiEvent
 import com.adm.events.LevelEvent
 import com.adm.events.MessageEvent
 import com.adm.events.TickEvent
+import com.adm.events.core.listen
 import com.adm.events.core.on
 import com.adm.features.Module
 import com.adm.utils.Color
@@ -40,7 +41,7 @@ object InvincibilityTimer : Module(
     private val showPhoenix by BooleanSetting("Show Phoenix Pet", true, desc = "Shows the Phoenix Pet in the HUD.").withDependency { maskCat }
 
     private val hud by HUD(name, "Shows the invincibility time in the HUD.") { example ->
-        if (!example && ((onlyInDungeons && !DungeonUtils.inDungeons) || (showOnlyInBoss && !DungeonUtils.inBoss))) return@HUD 0 to 0
+        if (!example && onlyInDungeons && !DungeonUtils.inDungeons) return@HUD 0 to 0
         val worn = wornMask()
         var row = 0
         var width = 0
@@ -55,7 +56,7 @@ object InvincibilityTimer : Module(
         }
         if (row == 0) 0 to 0 else width + 20 to row * 14
     }.withStateHash {
-        if ((onlyInDungeons && !DungeonUtils.inDungeons) || (showOnlyInBoss && !DungeonUtils.inBoss)) 0L
+        if (onlyInDungeons && !DungeonUtils.inDungeons) 0L
         else {
             var h = com.engineerclient.hud.EngineerHudCache.mix(System.identityHashCode(wornMask()).toLong(), equippedMaskColor.rgba)
             for (item in items) {
@@ -71,7 +72,7 @@ object InvincibilityTimer : Module(
     }
     init { hud.leftAlign = true }
 
-    private val showOnlyInBoss by BooleanSetting("Only In Boss", false, desc = "Shows the timers only in the boss fight.")
+    private val showOnlyInBoss by com.engineerclient.hud.PhaseSetting("Only In Boss", hud, com.engineerclient.hud.HudPhaseRules.BOSS, false, desc = "Shows the timers only in the boss fight.")
     private val showWhen by SelectorSetting("Show", ShowWhen.ALWAYS, "Controls when invincibility items are shown.")
     private val equippedMaskColor by ColorSetting("Equipped Mask", Colors.MINECRAFT_DARK_PURPLE, desc = "Color of the equipped mask in the HUD. (Bonzo/Spirit)")
 
@@ -110,7 +111,7 @@ object InvincibilityTimer : Module(
 
     private val spirit = Saver("Spirit", 60, 30, "9bbe721d7ad8ab965f08cbec0b834f779b5197f79da4aea3d13d253ece9dec2", "SPIRIT_MASK", "STARRED_SPIRIT_MASK")
     private val bonzo = Saver("Bonzo", 60, 180, "12716ecbf5b8da00b05f316ec6af61e8bd02805b21eb8e440151468dc656549c", "BONZO_MASK", "STARRED_BONZO_MASK")
-    // The pet's lore says 4 s, but a proc only covers the player for 3 s, like the masks.
+    // Pet lore says 4 s but proc covers only 3 s, like masks.
     private val phoenix = Saver("Phoenix", 60, 60, "66b1b59bc890c9c97527787dde20600c8b86f6b9912d51a6bfcdb0e4c2aa3c97")
     private val items = arrayOf(spirit, bonzo, phoenix)
 
@@ -142,7 +143,7 @@ object InvincibilityTimer : Module(
     private fun savedBy(message: String): Saver? = when {
         message == SPIRIT_LINE -> spirit
         message == PHOENIX_LINE -> phoenix
-        // "Your Bonzo's Mask", or with a one character star before it: "Your ⚚ Bonzo's Mask".
+        // "Your Bonzo's Mask" or w/ 1-char star: "Your ⚚ Bonzo's Mask".
         message.startsWith("Your ") && message.endsWith(BONZO_TAIL) &&
             (message.length == 5 + BONZO_TAIL.length || (message.length == 7 + BONZO_TAIL.length && message[6] == ' ' && message[5] != '\n' && message[5] != '\r')) -> bonzo
         else -> null
@@ -180,8 +181,9 @@ object InvincibilityTimer : Module(
 
         on<LevelEvent.Load> { resetTimers(); MasksUsed.clearUsed() }
 
-        on<GuiEvent.RenderSlot> {
-            if (!showOnItem || (spirit.cooldownLeft <= 0 && bonzo.cooldownLeft <= 0)) return@on
+        // Own subscriber: with Show on Item off no RenderSlot event is built per slot for this.
+        OnItem.listen({ enabled && showOnItem }) { on<GuiEvent.RenderSlot> {
+            if (spirit.cooldownLeft <= 0 && bonzo.cooldownLeft <= 0) return@on
             val stack = slot.item
             val id = stack.itemId
             val mask = if (id in spirit.maskIds) spirit else if (id in bonzo.maskIds) bonzo else return@on
@@ -193,8 +195,10 @@ object InvincibilityTimer : Module(
                 guiGraphics.fill(slot.x + 2, slot.y + 13, slot.x + 14 - (left * 12).toInt(), slot.y + 14, cdColor.rgba)
             } else guiGraphics.fill(slot.x, slot.y + (left * 16).toInt(), slot.x + 16, slot.y + 16, cdColor.rgba)
             cancel()
-        }
+        } }
     }
+
+    private object OnItem
 
     fun resetTimers() {
         for (item in items) {

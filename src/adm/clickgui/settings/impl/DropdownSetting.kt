@@ -19,7 +19,7 @@ class DropdownSetting(
     private var label = name
     override val shownName: String get() = label
 
-    // A second constructor so the first keeps the signature other mods were built against
+    // 2nd ctor: keeps 1st's signature, other mods compiled against it
     constructor(name: String, default: Boolean = false, desc: String, label: String) : this(name, default, desc) { this.label = label }
 
     override var value: Boolean by SettingState(default)
@@ -29,7 +29,8 @@ class DropdownSetting(
     override fun Content() {
         SettingRow(GuiTheme.DROPDOWN_HEIGHT) { hovered ->
             val turn = animateProgress(enabled, 200, Easing.EASE_IN_OUT)
-            Icon(CHEVRON, CHEVRON_SIZE, hovered = hovered, rotation = { turn.value * QUARTER_TURN }, onClick = { enabled = !enabled })
+            val toggle = { enabled = !enabled }
+            Icon(CHEVRON, CHEVRON_SIZE, hovered = hovered, rotation = { turn.value * QUARTER_TURN }, onRightClick = toggle, onClick = toggle)
         }
     }
 

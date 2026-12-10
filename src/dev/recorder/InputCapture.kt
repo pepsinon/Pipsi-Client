@@ -39,30 +39,15 @@ import net.minecraft.world.phys.BlockHitResult
 import net.minecraft.world.phys.EntityHitResult
 import net.minecraft.world.phys.Vec3
 
-/**
- * Dungeon Recorder: the player's raw input, and what came of it.
- *
- * Packets only show what reached the server. This keeps the step before: every key, mouse button,
- * scroll, cursor move and look turn (with its time inside the tick, since GLFW is polled once a
- * frame and a tick has several frames), the actions the game started (attack, use, pick block)
- * and whether they ran to the end or something cancelled them first, the clicks and key presses
- * Odin's bus saw (and whether a module cancelled them), what the crosshair is on, what each
- * interaction returned, chat and commands that never became a packet, and block-breaking progress.
- *
- * Every hook runs on the game thread (GLFW callbacks are re-posted through Minecraft.execute) and
- * is observe-only. Discrete events are written at once, so their seq sits exactly between the
- * packets around them; cursor and look samples are batched per tick (each sample with its own ns)
- * and the batch is flushed before any discrete event, so the order still reads true.
- *
- * Privacy: while a chat, sign or book screen is open, or a text field has focus, keys are written
- * only as `{"redacted":true}` unless Typed Chat is on; typed characters are only written with
- * Typed Chat on.
- */
+// Dungeon Recorder raw input (pre-packet): keys, mouse btn/scroll/move, look turns (ns in tick: GLFW polled per frame, >1 frame/tick),
+// actions started (attack/use/pick) + done or cancelled, Odin bus clicks/keys + cancelled, crosshair target, interaction results,
+// chat/cmds that never became pkts, block-break progress. all game thread (GLFW re-posted via mc.execute), observe-only.
+// discrete events written immediately -> seq sits between surrounding pkts; cursor/look samples batched per tick, flushed before any
+// discrete event -> order true. privacy: chat/sign/book screen or focused text field -> keys {"redacted":true} unless Typed Chat; chars only w/ Typed Chat
 object InputCapture {
 
     private val mc get() = DevgineerClient.mc
 
-    /** The recorder is writing and the Input setting is on (the cheap early return of every hook). */
     private fun on(): Boolean = Rec.active && DungeonRecorder.inputOn
 
     private val cur = InputJson.SampleBuffer()
@@ -70,7 +55,7 @@ object InputCapture {
 
     private var installed = false
 
-    /** Registers the Fabric listeners and subscribes the Odin ones below; called once from DungeonRecorder. */
+    // called once from DungeonRecorder
     fun install() {
         if (installed) return
         installed = true
@@ -91,9 +76,8 @@ object InputCapture {
             }
         }
 
-        // Inside screens: Fabric's per-screen events, re-registered on every init (Fabric gives a
-        // screen fresh event objects each time it is initialised). The mouse ones return a boolean
-        // that feeds the next listener: always return the flag that was passed in.
+        // in-screen: Fabric per-screen events; new event objects per init -> re-register each init.
+        // mouse listeners' bool feeds next listener: always return passed-in flag
         ScreenEvents.AFTER_INIT.register { _, screen, _, _ ->
             ScreenKeyboardEvents.afterKeyPress(screen).register { s, k -> screenKey("screen.afterKeyPress", s, k) }
             ScreenKeyboardEvents.afterKeyRelease(screen).register { s, k -> screenKey("screen.afterKeyRelease", s, k) }
@@ -110,13 +94,12 @@ object InputCapture {
             }
         }
 
-        // The aim at keyframes, so a reader starting there knows what the crosshair is on.
+        // aim at keyframes so reader starting there knows crosshair target
         Rec.onKeyframe("input") { aim(force = true) }
     }
 
     init {
-        // Odin's bus, last in line (Int.MIN_VALUE) and with cancelled events delivered, so the
-        // cancelled flag is the final word of every module before this one.
+        // Odin bus, priority MIN_VALUE + cancelled delivered -> cancelled flag = final word of all modules
         on<InputEvent>(priority = Int.MIN_VALUE) {
             if (!on()) return@on
             DevgineerClient.safely("recorder bind") {
@@ -167,9 +150,7 @@ object InputCapture {
         on<TickEvent.End> { if (Rec.active) DevgineerClient.safely("recorder input tick") { onTick() } }
     }
 
-    // ------------------------------------------------------------------ keys and mouse (mixins)
-
-    /** KeyboardHandler.keyPress, HEAD. [action] 0 release, 1 press, 2 repeat. */
+    // <- KeyboardHandler.keyPress HEAD (InputTapMixin). action 0 release, 1 press, 2 repeat
     @JvmStatic fun key(action: Int, ev: KeyEvent) {
         if (!on()) return
         val screen = mc.gui.screen()
@@ -178,15 +159,15 @@ object InputCapture {
         event("key", body)
     }
 
-    /** KeyboardHandler.charTyped, HEAD: only with Typed Chat on. */
+    // <- KeyboardHandler.charTyped HEAD; Typed Chat only
     @JvmStatic fun charTyped(ev: CharacterEvent) {
         if (!on() || !Rec.typedChat) return
-        // A private message being written (Hide Private Chats) keeps its characters out even so.
+        // private msg draft (Hide Private Chats) still redacted
         if (redactKeys(mc.gui.screen())) { event("char", "\"redacted\":true,\"screen\":${screenName(mc.gui.screen())}"); return }
         event("char", "\"cp\":${ev.codepoint()},\"s\":${q(ev.codepointAsString())},\"screen\":${screenName(mc.gui.screen())}")
     }
 
-    /** MouseHandler.onButton, HEAD. [action] 0 release, 1 press. gx/gy are the cursor in window pixels. */
+    // <- MouseHandler.onButton HEAD. action 0 release, 1 press; gx/gy window px
     @JvmStatic fun button(info: MouseButtonInfo, action: Int, gx: Double, gy: Double) {
         if (!on()) return
         val ev = MouseButtonEvent(gx, gy, info)
@@ -194,41 +175,31 @@ object InputCapture {
             "\"screen\":${screenName(mc.gui.screen())},\"maps\":${maps { it.matchesMouse(ev) }}")
     }
 
-    /** MouseHandler.onScroll, HEAD (ahead of anything that cancels it, like the wand scroll). */
+    // <- MouseHandler.onScroll HEAD, before cancellers (wand scroll)
     @JvmStatic fun scroll(dx: Double, dy: Double) {
         if (!on()) return
         event("scroll", "\"dx\":${n(dx)},\"dy\":${n(dy)},\"screen\":${screenName(mc.gui.screen())}")
     }
 
-    /** MouseHandler.onMove, HEAD: one [ns,x,y,grabbed] sample, written with the tick's batch. */
+    // <- MouseHandler.onMove HEAD: [ns,x,y,grabbed] sample, written w/ tick batch
     @JvmStatic fun move(x: Double, y: Double, grabbed: Boolean) {
         if (!on() || !DungeonRecorder.cursorMovesOn) return
         val s = Rec.session ?: return
         cur.add(s) { it.append(Rec.nowNs()).append(','); PacketJson.num(it, x); it.append(','); PacketJson.num(it, y); it.append(',').append(grabbed) }
     }
 
-    /**
-     * Entity.turn, HEAD, for the local player only: the look delta the mouse asked for, after
-     * sensitivity, smoothing and invert (the game turns by these times 0.15 degrees).
-     */
+    // <- Entity.turn HEAD, local player: delta post sensitivity/smoothing/invert (game turns by delta*0.15 deg)
     @JvmStatic fun turn(dYaw: Double, dPitch: Double) {
         if (!on()) return
         val s = Rec.session ?: return
         look.add(s) { it.append(Rec.nowNs()).append(','); PacketJson.num(it, dYaw); it.append(','); PacketJson.num(it, dPitch) }
     }
 
-    // ------------------------------------------------------------------ attempts (Minecraft mixin)
-
     private class Pending(val seq: Long, val env: String, val ms: Long, val body: String)
     private val pending = HashMap<String, Pending>()
 
-    /**
-     * An action the game started (startAttack, startUseItem, continueAttack, pickBlockOrEntity),
-     * HEAD. The line is finished at RETURN with done=true; one that never reaches its RETURN
-     * (cancelled by some mod's HEAD injection) is written with done=false at the next start of the
-     * same action or at the end of the tick. Its seq is taken now, so it sorts before the packets
-     * the action sends.
-     */
+    // <- Minecraft startAttack/startUseItem/continueAttack/pickBlockOrEntity HEAD; RETURN writes done=true.
+    // no RETURN (another mod's HEAD cancelled) -> done=false at next start of same action or tick end. seq taken now -> sorts before action's pkts
     @JvmStatic fun actHead(what: String, arg: String?) {
         if (!on()) return
         pending.remove(what)?.let { finish(it, false, null) }
@@ -237,16 +208,13 @@ object InputCapture {
         pending[what] = Pending(seq, Rec.envelope("act", seq), System.currentTimeMillis(), body)
     }
 
-    /** RETURN of the same action; [ret] is its JSON return value (startAttack's boolean), if any. */
+    // ret = JSON return value (startAttack bool)
     @JvmStatic fun actReturn(what: String, ret: String?) {
         val p = pending.remove(what) ?: return
         finish(p, true, ret)
     }
 
-    /**
-     * continueAttack runs every tick; it only does something while attack is held, so it is
-     * recorded while held and once on the tick it is let go.
-     */
+    // continueAttack runs every tick: recorded while attack held + once on release tick
     private var attackHeld = false
 
     @JvmStatic fun continueAttackHead(down: Boolean) {
@@ -262,37 +230,32 @@ object InputCapture {
         Rec.emitLine(p.seq, line.length, "act", p.ms) { line }
     }
 
-    // ------------------------------------------------------------------ outcomes (game mode mixin)
-
-    /** MultiPlayerGameMode.useItem, RETURN. */
+    // <- MultiPlayerGameMode.useItem RETURN
     @JvmStatic fun used(hand: InteractionHand, r: InteractionResult?) {
         if (!on()) return
         event("use", "\"hand\":${q(hand.name)},\"result\":${result(r)}")
     }
 
-    /** MultiPlayerGameMode.interact, RETURN. */
+    // <- MultiPlayerGameMode.interact RETURN
     @JvmStatic fun interacted(target: Entity, hit: EntityHitResult, hand: InteractionHand, r: InteractionResult?) {
         if (!on()) return
         event("interact", "\"id\":${target.id},\"etype\":${q(RichJson.registryId(target.type))},\"hand\":${q(hand.name)}," +
             "\"hit\":${vec(hit.location)},\"result\":${result(r)}")
     }
 
-    /** MultiPlayerGameMode.attack, HEAD. */
+    // <- MultiPlayerGameMode.attack HEAD
     @JvmStatic fun attacked(target: Entity) {
         if (!on()) return
         event("attack", "\"id\":${target.id},\"etype\":${q(RichJson.registryId(target.type))}")
     }
 
-    /** ClientLevel.destroyBlockProgress, HEAD: anyone's breaking stage on a block (-1 or 10+ clears it). */
+    // <- ClientLevel.destroyBlockProgress HEAD: anyone's stage (-1 or >=10 clears)
     @JvmStatic fun breakProgress(breaker: Int, pos: BlockPos, stage: Int) {
         if (!on()) return
         event("break", "\"by\":$breaker,\"self\":${breaker == mc.player?.id},\"pos\":${bp(pos)},\"stage\":$stage")
     }
 
-    /**
-     * `,"mine":{pos,stage,progress}` while the player is breaking a block, else "" (for the `me` line).
-     * Game thread.
-     */
+    // `,"mine":{pos,stage,progress}` while breaking else ""; for `me` line; game thread
     fun mineMembers(): String {
         if (!DungeonRecorder.inputOn) return ""
         val gm = mc.gameMode ?: return ""
@@ -300,8 +263,6 @@ object InputCapture {
         val acc = gm as GameModeDestroyAccessor
         return ",\"mine\":{\"pos\":${bp(acc.`dc$destroyBlockPos`())},\"stage\":${gm.destroyStage},\"progress\":${n(acc.`dc$destroyProgress`())}}"
     }
-
-    // ------------------------------------------------------------------ per tick
 
     private fun onTick() {
         if (pending.isNotEmpty()) {
@@ -312,14 +273,12 @@ object InputCapture {
         if (on()) aim(force = false)
     }
 
-    /** The crosshair target, written when it changes (and at keyframes). */
     private fun aim(force: Boolean) {
         if (!on()) return
         val a = aimJson()
         if (Rec.changed("aim", a) || force) event("aim", RecorderFiles.members(a) + if (force) ",\"kf\":${Rec.keyframeId}" else "")
     }
 
-    /** mc.hitResult and crosshairPickEntity as one object (null with no world). */
     private fun aimJson(): String {
         val hr = mc.hitResult ?: return "{\"type\":null}"
         val sb = StringBuilder(160)
@@ -337,9 +296,6 @@ object InputCapture {
     private fun blockHit(h: BlockHitResult) =
         "\"pos\":${bp(h.blockPos)},\"face\":${q(h.direction.name)},\"hit\":${vec(h.location)},\"inside\":${h.isInside},\"border\":${h.isWorldBorderHit}"
 
-    // ------------------------------------------------------------------ helpers
-
-    /** A discrete event: the cursor/look samples before it go first, then its own line. */
     private fun event(kind: String, body: String) {
         flushMotion()
         Rec.emit(kind, body)
@@ -378,26 +334,21 @@ object InputCapture {
             "\"cancelled\":$cancelled,\"screen\":${screenName(s)}")
     }
 
-    // 26.3 (SDL): code is already the scancode; the layout key it typed is keycode (no raw scancode now).
+    // 26.3 (SDL): code = scancode; keycode = layout key typed
     private fun keyMembers(ev: KeyEvent) =
         "\"key\":${q(InputConstants.getKey(ev).name)},\"code\":${ev.key()},\"keycode\":${ev.keycode()},\"mods\":${ev.modifiers()}"
 
-    /** Names of the key mappings [match] picks (what this key or button is bound to). */
     private inline fun maps(match: (net.minecraft.client.KeyMapping) -> Boolean): String =
         mc.options.keyMappings.filter { runCatching { match(it) }.getOrDefault(false) }.joinToString(",", "[", "]") { q(it.name) }
 
-    /**
-     * Whether keys on [screen] would spell out typed text (chat, sign, book, a focused text field) and
-     * must be redacted: always with Typed Chat off, and for a private message even with it on. Also
-     * used by [ThumbCapture].
-     */
+    // keys spell typed text (chat/sign/book/focused field) -> redact: always w/o Typed Chat; private msg even with. also used by ThumbCapture
     internal fun redactKeys(screen: Screen?): Boolean {
         if (screen == null) return false
         val typing = screen is ChatScreen || screen is AbstractSignEditScreen || screen is BookEditScreen || screen is BookSignScreen ||
             screen.focused.let { it is EditBox || it is MultiLineEditBox }
         if (!typing) return false
         if (!Rec.typedChat) return true
-        // Typed Chat on: still hidden while the chat box holds a private message (/msg, /gc, a guild channel...).
+        // Typed Chat on: still hidden for private msg draft (/msg, /gc, guild channel...)
         if (screen !is ChatScreen) return false
         val draft = (screen.focused as? EditBox)?.value ?: return false
         return Rec.privateOutbound(draft, draft.startsWith("/"))
@@ -415,14 +366,11 @@ object InputCapture {
     private fun q(s: String?) = RecorderFiles.q(s)
 }
 
-/** The pure parts of [InputCapture], kept free of game classes so they can be tested. */
+// pure parts, no game classes -> testable
 internal object InputJson {
 
-    /**
-     * Samples for one batched line (`"d":[[..],[..]]`), appended on the game thread and taken at the
-     * tick's end. Samples belong to the session they were taken in ([owner]); a batch left over when
-     * that session ends is dropped with it rather than landing in the next one, whose clock differs.
-     */
+    // samples for one batched line `"d":[[..],..]`; added game thread, taken tick end. owned by session; leftover dropped at
+    // session end, not carried into next (different clock)
     class SampleBuffer {
         private val sb = StringBuilder()
         private var owner: Any? = null
@@ -438,7 +386,6 @@ internal object InputJson {
             count++
         }
 
-        /** `"d":[...]` and empties the buffer, or null when there is nothing for [current]. */
         @Synchronized fun take(current: Any?): String? {
             if (count == 0) return null
             val out = if (owner === current && current != null) "\"d\":[$sb]" else null
@@ -447,14 +394,9 @@ internal object InputJson {
         }
     }
 
-    /** The first word of a command, without its slash ("msg" for "/msg Bob hi"). */
     fun commandRoot(cmd: String): String = cmd.trim().removePrefix("/").substringBefore(' ')
 
-    /**
-     * The body of a `typed` line. With Typed Chat on, the text itself; off, only that something was
-     * sent, its length and, for commands, the command's name. [kind] is chat, command or odin (Odin's
-     * MessageSentEvent, whose message is a command when it starts with a slash).
-     */
+    // body of `typed` line: Typed Chat on -> text; off -> sent flag, length, cmd name only. kind = chat|command|odin (Odin MessageSentEvent; cmd if starts w/ /)
     fun typedBody(kind: String, text: String, typedChat: Boolean, cancelled: Boolean?): String {
         val sb = StringBuilder("\"kind\":").append(RecorderFiles.q(kind))
         if (typedChat) sb.append(",\"text\":").append(RecorderFiles.q(text))

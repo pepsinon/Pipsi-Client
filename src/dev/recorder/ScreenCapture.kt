@@ -16,39 +16,24 @@ import net.minecraft.world.inventory.AbstractContainerMenu
 import net.minecraft.world.inventory.InventoryMenu
 import net.minecraft.world.item.ItemStack
 
-/**
- * Screens as the player saw and used them, for the Dungeon Recorder. The packets say what the server put
- * in a container; this says what was on screen: which screen opened and how it was laid out (every
- * slot's position, so a reader can redraw it), each slot's item whenever it changes (the client's
- * prediction included, which the packets never show), the item on the cursor, the slot under the
- * mouse, a drag in progress, the tooltip exactly as drawn after every mod had its say, and where the
- * mouse was every frame.
- *
- * Lines: screen (open/close), slots, carried, hover, drag, tooltip, gmouse. All on the game thread;
- * every stack is frozen with [RichJson.itemNow] before it is queued.
- *
- * Not recorded: the menu's "remote" (server-confirmed) slot copies. On the client those are never
- * filled (only the server's synchronizer writes them), so they would say nothing; what the server
- * confirmed is in the container_set_content / container_set_slot packets instead.
- */
+// On-screen state (vs packets): screen layout w/ slot positions, slot items incl. client prediction, carried, hover, drag, tooltip as drawn after mods, per-frame mouse.
+// Lines: screen (open/close), slots, carried, hover, drag, tooltip, gmouse. Game thread; stacks frozen via RichJson.itemNow before queue.
+// Menu remote slot copies not recorded: client never fills them; server-confirmed state is in container_set_content/slot packets.
 object ScreenCapture {
 
     private var installed = false
 
-    /** The screen the open/slot lines are about, and the diff state for it. */
     private var current: Screen? = null
     private var lastSession: RecorderSession? = null
-    /** Copies of what each slot (and the cursor) held when last written; null = not written yet. */
     private var slotCopies: Array<ItemStack?> = emptyArray()
     private var carriedCopy: ItemStack? = null
     private var lastHover: Int? = -2
     private var lastDrag = ""
 
-    /** Mouse positions drawn this tick: [ns, x, y] triples, written once per tick as one gmouse line. */
+    // [ns,x,y] triples, flushed as one gmouse line per tick.
     private val mouse = StringBuilder()
     private var mouseCount = 0
 
-    /** The last tooltip written (its lines' hash) and the tick it was last drawn on. */
     private var tooltipHash = 0
     private var tooltipTick = -10
     private var seqHash = 0
@@ -79,14 +64,12 @@ object ScreenCapture {
         EventBus.subscribe(this)
     }
 
-    // ------------------------------------------------------------------ open / close
-
     private fun opened(screen: Screen, w: Int, h: Int) {
         val reinit = screen === current
         current = screen
         if (!reinit) resetDiff(screen)
         Rec.emit("screen", openBody(screen, w, h, reinit))
-        // A thumbnail of the frame that first shows it (only when Frame Thumbnails is on).
+        // Thumbnail of first frame showing it (Frame Thumbnails setting).
         if (!reinit) ThumbCapture.request("screen")
     }
 
@@ -133,19 +116,17 @@ object ScreenCapture {
         return sb.toString()
     }
 
-    /** The menu's registry id; the player's own inventory has no menu type (its getType() throws). */
+    // The player's own inventory has no menu type (its getType() throws).
     private fun menuKey(menu: AbstractContainerMenu): String =
         if (menu is InventoryMenu) "inventory"
         else runCatching { BuiltInRegistries.MENU.getKey(menu.type)?.toString() }.getOrNull() ?: "?"
-
-    // ------------------------------------------------------------------ per tick
 
     private fun tick() {
         val session = Rec.session
         if (session !== lastSession) { lastSession = session; resetDiff(current) }
         val screen = DevgineerClient.mc.gui.screen()
         if (screen !== current) {
-            // Opened or closed while no hook saw it (before the recording started, say): catch up now.
+            // Opened or closed while no hook saw it, say before the recording started.
             current?.let { closed(it) }
             if (screen != null) { current = screen; resetDiff(screen); Rec.emit("screen", openBody(screen, screen.width, screen.height, false)) }
         }
@@ -155,7 +136,6 @@ object ScreenCapture {
         containerState(cs, full = false)
     }
 
-    /** Slots, carried item, hovered slot and drag of an open container screen; [full] writes them all. */
     private fun containerState(cs: AbstractContainerScreen<*>, full: Boolean) {
         val menu = cs.menu
         val slots = menu.slots
@@ -211,19 +191,10 @@ object ScreenCapture {
         (screen as? AbstractContainerScreen<*>)?.let { containerState(it, full = true) }
     }
 
-    // ------------------------------------------------------------------ tooltip
-
-    /**
-     * A tooltip about to be drawn (TooltipTapMixin), every frame it is up. Written when its lines
-     * change or it comes back after a tick without one, with the slot under the mouse.
-     */
+    // TooltipTapMixin, every frame; written when lines change or reappear after a tick without, with hovered slot.
     fun tooltip(lines: List<Component>, x: Int, y: Int) = tooltip(lines, x, y, seq = false)
 
-    /**
-     * A tooltip drawn from FormattedCharSequence lines (widget and button tooltips, single-Component
-     * and mods' tooltips): turned back into styled lines (runs of one style each), written as
-     * [tooltip] with "seq":true.
-     */
+    // FormattedCharSequence tooltips (widgets, buttons, mods) rebuilt into styled runs; "seq":true.
     fun tooltipSeq(lines: List<FormattedCharSequence>, x: Int, y: Int) {
         if (!Rec.active) return
         var h = lines.size

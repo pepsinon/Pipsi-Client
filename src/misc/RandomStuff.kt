@@ -7,42 +7,68 @@ import com.adm.clickgui.settings.impl.BooleanSetting
 import com.adm.clickgui.settings.impl.NumberSetting
 import com.adm.events.MessageEvent
 import com.adm.events.core.on
+import com.adm.events.core.onReceive
 import com.adm.features.Category
 import com.adm.features.Module
+import com.adm.utils.sendCommand
 import com.adm.utils.skyblock.LocationUtils
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents
+import net.minecraft.client.gui.screens.ConnectScreen
+import net.minecraft.client.multiplayer.ServerData
+import net.minecraft.client.multiplayer.resolver.ServerAddress
 
-/**
- * Grab bag of small independent toggles that don't warrant their own module.
- * Each setting is self-contained; add more here rather than spinning up a
- * new module for a one-off QoL toggle. While it is on, the i4 Complete title ([I4Complete]) is too.
- */
 object RandomStuff : Module(
     name = "Random Stuff",
-    category = Category.custom("Pepsi", 860, 10),
+    category = Category.custom("Engineer Client", 860, 10),
     description = "A collection of small unrelated QoL toggles.",
     key = null,
 ) {
     private val autoSprint by BooleanSetting("Auto Sprint", false, desc = "Always sprints.")
     fun sprints() = enabled && autoSprint
-    private val noCursorReset by BooleanSetting("No Cursor Reset", false, desc = "Keeps the cursor where it was when a menu opens.").hide()
-    private val unhookTimeout by NumberSetting("Unhook Timeout", 150, 0..1000, 10, desc = "How long after a menu opens the cursor is kept.", unit = "ms").withDependency { noCursorReset }.hide()
+    private val noCursorReset by BooleanSetting("No Cursor Reset", false, desc = "Keeps the cursor where it was when a menu opens.")
+    private val unhookTimeout by NumberSetting("Unhook Timeout", 150, 0..1000, 10, desc = "How long after a menu opens the cursor is kept.", unit = "ms").withDependency { noCursorReset }
     private var cursorClock = 0L
     private var hadScreen = false
 
     @JvmStatic
     fun shouldHookMouse(): Boolean = enabled && noCursorReset && System.currentTimeMillis() - cursorClock < unhookTimeout
-    private val signEnterConfirms by BooleanSetting("Enter Confirms Sign", true, desc = "On a sign edit screen, Enter finishes it; Shift+Enter starts a new line.").hide()
+    private val signEnterConfirms by BooleanSetting("Enter Confirms Sign", true, desc = "On a sign edit screen, Enter finishes it; Shift+Enter starts a new line.")
 
-    private val blessOnLeave by BooleanSetting("Bless On Party Leave", true, desc = "Sends \"bless\" in party chat whenever someone leaves the party.").hide()
+    private val blessOnLeave by BooleanSetting("Bless On Party Leave", true, desc = "Sends \"bless\" in party chat whenever someone leaves the party.")
+
+    private val autoJoinSkyblock by BooleanSetting("Auto Join Skyblock", false, desc = "Each time you connect to Hypixel (Prism's join on launch, the server list...), /skyblock goes out right after you land, and again until you're on Skyblock.")
+    private val skyblockDelay by NumberSetting("Skyblock Join Delay", 0.2, 0.0..3.0, 0.05, desc = "How long after landing on Hypixel the first /skyblock goes out.", unit = "s").withDependency { autoJoinSkyblock }
 
     private val partyLeaveRegex = Regex("^(?:\\[[^]]*?] ?)?\\w{1,16} has left the party\\.$")
     private const val BLESS_COOLDOWN_MS = 10_000L
     private var lastBless = 0L
 
-    /**
-     * Whether text drawn at pose scale [scale] should be sampled smoothly (ClickGuiTextMixin): only in
-     * ADM's menu, and only where a font pixel doesn't land on a whole number of screen pixels.
-     */
+    private var pendingSkyblockJoin = false
+    private var skyblockConnection: net.minecraft.network.Connection? = null
+    private var ticksUntilSkyblock = -1
+    private var attempts = 0
+
+    fun joinHypixel(screen: net.minecraft.client.gui.screens.Screen) = connect(screen)
+
+    private fun connect(screen: net.minecraft.client.gui.screens.Screen) {
+        ConnectScreen.startConnecting(
+            screen,
+            mc,
+            ServerAddress.parseString(HYPIXEL_ADDRESS),
+            ServerData("Hypixel", HYPIXEL_ADDRESS, ServerData.Type.OTHER),
+            false,
+            // must be null, not empty TransferState: ConnectScreen$1.run() null-checks it for transferConnection flag; any non-null -> server rejects "you cannot transfer to this server"
+            null,
+        )
+    }
+
+    private const val HYPIXEL_ADDRESS = "hypixel.net"
+    // retry during transfer gets "Please don't spam the command!" -> spaced 3s apart
+    private const val RETRY_TICKS = 60
+    private const val TRANSFER_TICKS = 60   // a server switch mid-way means the transfer is happening
+    private const val MAX_ATTEMPTS = 5
+
+    // smooth text sampling (ClickGuiTextMixin): only in ADM menu, only where font px isn't whole screen px
     fun inClickGui(): Boolean = mc.gui.screen() === com.engineerclient.gui.AdmClickGui
 
     fun smoothsGuiText(scale: Float): Boolean {
@@ -50,14 +76,7 @@ object RandomStuff : Module(
         return kotlin.math.abs(px - kotlin.math.round(px)) > 0.01f
     }
 
-    /**
-     * Whether [key] should finish the open sign edit screen. Read by SignEnterMixin.
-     *
-     * Skyblock only, and that is the whole safety story: every sign edit screen you meet there is
-     * a search box (Bazaar, Auction House, anything that asks for text), never a sign you are
-     * writing four lines on. Off the island the vanilla behaviour is left alone, and even with
-     * this on the arrow keys still move between lines.
-     */
+    // read by SignEnterMixin. Skyblock only = safety: every sign screen there is a search box (Bazaar, AH...), never a 4-line sign. Arrow keys still move lines
     fun signEnterFinishes(key: Int): Boolean =
         enabled && signEnterConfirms && LocationUtils.isInSkyblock &&
             (key == InputConstants.KEY_RETURN || key == InputConstants.KEY_NUMPADENTER)
@@ -69,12 +88,55 @@ object RandomStuff : Module(
             hadScreen = open
         }
         on<MessageEvent.Chat> {
-            // At most once per [BLESS_COOLDOWN_MS]: a party filling and emptying (or someone joining and
-            // leaving over and over) would otherwise have the server mute you for spam.
+            // rate limited (BLESS_COOLDOWN_MS): party churn would get you muted for spam
             if (blessOnLeave && partyLeaveRegex.matches(message) && System.currentTimeMillis() - lastBless >= BLESS_COOLDOWN_MS) {
                 lastBless = System.currentTimeMillis(); PartyChat.say("bless")
             }
         }
+
+        // Auto Join Skyblock: new Hypixel connection starts countdown. Hypixel moves you to SB via config phase (resource pack then) -> JOIN fires again on same connection = transfer, not new connection
+        net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.JOIN.register { handler, _, client ->
+            val ip = client.currentServer?.ip?.lowercase().orEmpty()
+            val wasPending = pendingSkyblockJoin
+            val countdown = ticksUntilSkyblock
+            // any new connection drops pending countdown: must not carry into next world
+            pendingSkyblockJoin = false
+            ticksUntilSkyblock = -1
+            if (!enabled || !autoJoinSkyblock || !ip.contains("hypixel")) return@register
+            val connection = handler.connection
+            if (connection === skyblockConnection) {
+                if (wasPending) {
+                    pendingSkyblockJoin = true
+                    ticksUntilSkyblock = if (attempts > 0) TRANSFER_TICKS else countdown
+                }
+                return@register
+            }
+            skyblockConnection = connection
+            pendingSkyblockJoin = true
+            attempts = 0
+            ticksUntilSkyblock = (skyblockDelay * 20).toInt()
+            // immediate, as packet: Fabric client commands not set up this early, would swallow it
+            if (ticksUntilSkyblock == 0) {
+                attempts = 1
+                handler.send(net.minecraft.network.protocol.game.ServerboundChatCommandPacket("skyblock"))
+                ticksUntilSkyblock = RETRY_TICKS
+            }
+        }
+
+        // post-/skyblock server switch = transfer; lobby->SB same dimension so no LevelEvent.Load, only respawn packet
+        onReceive<net.minecraft.network.protocol.game.ClientboundRespawnPacket> {
+            if (!enabled || !autoJoinSkyblock || !pendingSkyblockJoin || attempts == 0) return@onReceive
+            ticksUntilSkyblock = TRANSFER_TICKS
+        }
+
+        // lobby may ignore early cmd -> /skyblock after skyblockDelay, then every 3s until ADM sees SB scoreboard. Raw client ticks: ADM TickEvent.End needs a world; also run w/ module off -> turning off ends countdown
+        ClientTickEvents.END_CLIENT_TICK.register { client ->
+            if (!pendingSkyblockJoin || ticksUntilSkyblock < 0) return@register
+            if (!enabled || !autoJoinSkyblock || LocationUtils.isInSkyblock || attempts >= MAX_ATTEMPTS) { pendingSkyblockJoin = false; ticksUntilSkyblock = -1; return@register }
+            if (client.player == null || ticksUntilSkyblock-- > 0) return@register
+            attempts++
+            sendCommand("skyblock")
+            ticksUntilSkyblock = RETRY_TICKS
+        }
     }
 }
-

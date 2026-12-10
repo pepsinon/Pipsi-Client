@@ -11,9 +11,8 @@ import com.adm.utils.playSoundSettings
 import com.adm.utils.render.text
 import net.minecraft.client.gui.GuiGraphicsExtractor
 
-/** Says which terminal or device is a section's last, from what's done already. */
 object LastWarning {
-    // A done terminal's stand can take 20 ticks to say so.
+    // Done terminal's stand can take 20t to update.
     private const val WAIT = 25
 
     private val devices by lazy { Station.all().filter { it.kind == Station.Kind.DEVICE }.associate { it.section to it.label } }
@@ -21,6 +20,8 @@ object LastWarning {
     private var warned = false
     private var shown = ""
     private var shownUntil = 0L
+
+    fun showing() = TerminalSection.lastWarningOn && System.currentTimeMillis() < shownUntil
 
     fun draw(g: GuiGraphicsExtractor, example: Boolean): Pair<Int, Int> {
         val s = when {
@@ -32,7 +33,7 @@ object LastWarning {
         return mc.font.width(s) to 9
     }
 
-    fun install() = listen({ TerminalSection.lastWarningOn }, ::reset) {
+    fun install() = listen({ TerminalSection.lastWarningOn && P3Terminals.inF7Boss() }, ::reset) {
         on<TickEvent.End> { check() }
     }
 
@@ -49,7 +50,7 @@ object LastWarning {
         if (TerminalSection.lastWarningSound) playSoundSettings(TerminalSection.lastSound())
     }
 
-    /** [open] has more than one when it isn't known which of them are done. */
+    // open has >1 when which are done is unknown.
     internal fun name(section: Int, device: String?, open: List<String>) =
         "S$section " + (device?.let { "$it device" } ?: open.joinToString(" or ").ifEmpty { "terminal" })
 

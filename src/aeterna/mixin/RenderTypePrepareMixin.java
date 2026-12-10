@@ -36,10 +36,13 @@ abstract class RenderTypePrepareMixin implements RenderTypePrepareAccess {
    protected abstract GpuBufferSlice writeDynamicTransforms(Matrix4f modelView);
 
    @Unique
+   private @Nullable List<Texture> aeterna$cachedTextureList;
+
+   @Unique
    private Texture @Nullable [] aeterna$cachedTextures;
 
    @Unique
-   private int aeterna$cachedTexFrame = -1;
+   private long aeterna$resolvedFrame = -1L;
 
    @Override
    public String aeterna$name() {
@@ -69,29 +72,54 @@ abstract class RenderTypePrepareMixin implements RenderTypePrepareAccess {
 
    @Override
    public GpuBufferSlice aeterna$writeDynamicTransforms(Matrix4f modelView) {
-      // Must copy: DynamicGpuDataStorageMapped retains the Matrix4f reference in lastData.
+      // must copy: DynamicGpuDataStorageMapped keeps Matrix4f ref in lastData
       return this.writeDynamicTransforms(new Matrix4f(modelView));
    }
 
    @Override
-   public void aeterna$bindTextures(RenderPass pass) {
-      int frame = GpuRetainedPool.textureBindFrame();
+   public void aeterna$resolveTextures(long frame) {
+      if (frame == this.aeterna$resolvedFrame) {
+         return;
+      }
+      Minecraft mc = Minecraft.getInstance();
+      List<Texture> list = this.state.prepareTextures(
+         mc.getTextureManager(),
+         RenderSystem.getSamplerCache(),
+         mc.gameRenderer.overlayTexture().getTextureView(),
+         mc.gameRenderer.lightmap()
+      );
       Texture[] textures = this.aeterna$cachedTextures;
-      if (textures == null || this.aeterna$cachedTexFrame != frame) {
-         Minecraft mc = Minecraft.getInstance();
-         List<Texture> list = this.state.prepareTextures(
-            mc.getTextureManager(),
-            RenderSystem.getSamplerCache(),
-            mc.gameRenderer.overlayTexture().getTextureView(),
-            mc.gameRenderer.lightmap()
-         );
+      if (textures == null || list != this.aeterna$cachedTextureList) {
          textures = list.toArray(Texture[]::new);
          this.aeterna$cachedTextures = textures;
-         this.aeterna$cachedTexFrame = frame;
+         this.aeterna$cachedTextureList = list;
+      }
+      this.aeterna$resolvedFrame = frame;
+   }
+
+   @Override
+   public boolean aeterna$bindTextures(RenderPass pass, long frame) {
+      Texture[] textures = this.aeterna$cachedTextures;
+      if (frame != this.aeterna$resolvedFrame || textures == null) {
+         return false;
       }
       for (int i = 0; i < textures.length; i++) {
          Texture tex = textures[i];
          pass.setUniform(tex.name(), tex.textureView(), tex.sampler());
       }
+      return true;
+   }
+
+   @Override
+   public boolean aeterna$bindTextures(RenderPass pass, long frame, io.github.aeterna.gpu.GpuPassState passState) {
+      Texture[] textures = this.aeterna$cachedTextures;
+      if (frame != this.aeterna$resolvedFrame || textures == null) {
+         return false;
+      }
+      for (int i = 0; i < textures.length; i++) {
+         Texture tex = textures[i];
+         passState.bindSampler(pass, tex.name(), tex.textureView(), tex.sampler());
+      }
+      return true;
    }
 }

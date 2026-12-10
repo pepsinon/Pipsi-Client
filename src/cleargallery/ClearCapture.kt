@@ -15,7 +15,6 @@ import com.adm.utils.skyblock.dungeon.PuzzleStatus
 import com.engineerclient.EngineerClient.mc
 import java.nio.file.Path
 
-/** What one ADR recording knew about its run, for deciding whether it was a clear and drawing it if so. */
 object ClearCapture {
     private var players = LinkedHashSet<String>()
     private var startMs = 0L
@@ -32,6 +31,8 @@ object ClearCapture {
     private var checkedRejoin = false
     private var ticks = 0
     private var pending: Clear? = null
+    // an ADR recording will ask verdict(): snapshot only kept for it (begin() .. take())
+    private var wanted = false
 
     fun install() {
         on<TickEvent.End> {
@@ -40,12 +41,12 @@ object ClearCapture {
             val mates = DungeonUtils.dungeonTeammates
             for (i in mates.indices) players += mates[i].name
             if (lobby == null) lobby = LocationUtils.lobbyId
-            // Mort speaks as the timer starts, so a timer already running without him is a run joined again.
+            // Mort speaks as timer starts -> timer running without him = rejoined run.
             if (!checkedRejoin && !wholeRun && DungeonUtils.dungeonTime != "0s") lobby?.let { id ->
                 checkedRejoin = true
                 mc.level?.let { ClearStore.takeBack(id, it.gameTime, System.currentTimeMillis()) }
             }
-            if (++ticks % 20 == 0 || marked) refresh()
+            if (++ticks % 20 == 0 || marked) { if (wanted) refresh() }
         }
         on<MessageEvent.Chat> {
             if (!DungeonUtils.inDungeons) return@on
@@ -59,14 +60,15 @@ object ClearCapture {
         EventBus.subscribe(this)
     }
 
-    /** A new recording: called as ADR starts one. */
+    // Called by RunRecorder init (new ADR recording).
     fun begin() {
         players = LinkedHashSet(); startMs = 0L; wholeRun = false; reachedBoss = false; lastMark = 0L; marked = true
         facts = null; floor = ""; rooms = emptyList(); doors = emptyList(); lobby = null; gameTime = 0L
         checkedRejoin = false; ticks = 0; pending = null
+        wanted = true
     }
 
-    // Kept while the dungeon is loaded, so the last look survives the world's state resetting before ADR finishes.
+    // Snapshot kept while dungeon loaded: survives world state reset before ADR finishes.
     private fun refresh() {
         val f = DungeonUtils.floor ?: return
         if (DungeonScan.rooms.isEmpty()) return
@@ -93,7 +95,7 @@ object ClearCapture {
 
     private fun final(): RunFacts? = facts?.copy(reachedBoss = reachedBoss, players = players.size, wholeRun = wholeRun)
 
-    /** Whether this recording was a clear, and how many played; decided once, as ADR finishes it. */
+    // (isClear, players); decided once as ADR finishes.
     fun verdict(): Pair<Boolean, Int> {
         if (DungeonUtils.inDungeons) refresh()
         val f = final() ?: return false to players.size
@@ -106,13 +108,13 @@ object ClearCapture {
         return clear to players.size
     }
 
-    /** The recording is saved under its final name: its clear (if it was one) is kept beside it. */
+    // Recording got final name: its clear stored beside it.
     fun saved(recording: Path, clear: Clear?) {
         clear ?: return
         ClearStore.save(clear.copy(recording = recording.fileName.toString()))
     }
 
-    fun take(): Clear? = pending.also { pending = null }
+    fun take(): Clear? = pending.also { pending = null; wanted = false }
 
     private const val MORT = "[NPC] Mort: Here, I found this map when I first entered the dungeon."
 }

@@ -18,10 +18,7 @@ import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket
 import net.minecraft.network.protocol.game.ServerboundPunchPacket
 import java.util.Locale
 
-/**
- * Records the dungeon boss fights (and the Watcher's blood camp) packet by packet, for working out
- * their mechanics. Files go to config/devgineerclient/bossrecorder/.
- */
+// Boss fights + Watcher blood camp packet by packet -> config/devgineerclient/bossrecorder/.
 object BossRecorder : Module(
     name = "Boss Recorder",
     key = null,
@@ -41,14 +38,9 @@ object BossRecorder : Module(
         }
     }
 
-    /** Whether the module has had its one-time switch-on (it is on by default, on existing installs too). */
     private var switchedOn by BooleanSetting("Switched On", false, desc = "").hide()
 
-    /**
-     * On by default: modules start off and only a saved config turns them on, so this turns it on
-     * once - on a fresh install and on one that had never seen it - and never again, so switching
-     * it off sticks. Call after the configs have loaded.
-     */
+    // Default-on: modules start off, only saved config enables -> switched on once (fresh + existing installs); off sticks. Call after configs load.
     fun enableByDefault() {
         if (switchedOn) return
         switchedOn = true
@@ -58,14 +50,13 @@ object BossRecorder : Module(
 
     private val dir get() = DevgineerClient.mc.gameDirectory.toPath().resolve("config").resolve("devgineerclient").resolve("bossrecorder")
 
-    /** The recording for the current world; read on the network thread. */
+    // Read on network thread.
     @Volatile var current: BossRecording? = null
         private set
 
-    /** The recording ended last, whose file may still be being written: the game waits for it at exit. */
+    // Last ended; file may still be writing; exit waits on it.
     private var closing: BossRecording? = null
 
-    /** Ends the current recording, if any. */
     private fun end() {
         current?.let { it.finish(); closing = it }
         current = null
@@ -77,13 +68,11 @@ object BossRecorder : Module(
     init {
         on<LevelEvent.Load> { DevgineerClient.safely("boss recorder start") { end(); current = BossRecording(dir) } }
         on<LevelEvent.Unload> { DevgineerClient.safely("boss recorder end") { end() } }
-        // Closing the game: end the recording and wait for its file (its writer thread is a daemon,
-        // so the exit would not wait for the gzip's end and the rename).
+        // Writer thread is daemon -> exit wouldn't wait for gzip end + rename.
         ClientLifecycleEvents.CLIENT_STOPPING.register {
             DevgineerClient.safely("boss recorder exit") { end(); closing?.awaitFinished(3000) }
         }
-        // A recording the game did not get to finish (a crash) is saved as far as it got. Listed now,
-        // before any world opens this game's own, and read off the game thread.
+        // Crash leftovers salvaged; listed before any world opens this game's own, read off game thread.
         val leftovers = runCatching {
             BossRecording.leftovers(FabricLoader.getInstance().gameDir.resolve("config").resolve("devgineerclient").resolve("bossrecorder"))
         }.getOrDefault(emptyList())
@@ -101,7 +90,7 @@ object BossRecorder : Module(
             DevgineerClient.mc.execute { DevgineerClient.safely("boss recorder chat") { if (current === s) s.onChat(text, n) } }
         }
 
-        // Your own movement as the server receives it (it never sends it back), and your swings.
+        // Own movement as sent (server never echoes it) + swings.
         onSend<ServerboundMovePlayerPacket> {
             val s = current ?: return@onSend
             if (!s.focus) return@onSend
@@ -111,7 +100,7 @@ object BossRecorder : Module(
             val entry = "\"me\",$pos,$rot,${if (isOnGround()) 1 else 0}"
             DevgineerClient.mc.execute { if (current === s) s.net(n, entry) }
         }
-        // 26.3 sends a punch only for a left click (attack or mining); right-click swings send nothing.
+        // 26.3: punch packet only on left click (attack/mine); right-click swing sends nothing.
         onSend<ServerboundPunchPacket> {
             val s = current ?: return@onSend
             if (!s.focus) return@onSend
@@ -130,7 +119,7 @@ object BossRecorder : Module(
         DevgineerClient.safely("boss recorder off") { end() }
     }
 
-    /** Every inbound packet, on the network thread, ahead of any mod that could cancel it (ConnectionTapMixin). */
+    // Every inbound packet, network thread, before any mod can cancel (ConnectionTapMixin).
     fun tap(packet: Packet<*>) {
         if (!enabled) return
         val s = current ?: return

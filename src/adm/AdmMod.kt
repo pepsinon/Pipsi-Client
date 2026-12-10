@@ -13,6 +13,7 @@ import com.adm.utils.render.NoDepthFeatureRenderer
 import com.adm.utils.skyblock.*
 import com.adm.utils.skyblock.dungeon.DungeonListener
 import com.adm.utils.skyblock.dungeon.DungeonUtils
+import com.engineerclient.skyblock.pv.PvCommand
 import com.adm.utils.ui.widget.CustomGUIImpl
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -35,15 +36,10 @@ object AdmMod : ClientModInitializer {
     @JvmStatic
     val mc: Minecraft = Minecraft.getInstance()
 
-    /**
-     * Main config file location.
-     * @see com.adm.config.ModuleConfig
-     * @see com.adm.config.DungeonWaypointConfig
-     */
-    val configFile: File = File(mc.gameDirectory, "config/pepsi/").apply {
+    val configFile: File = File(mc.gameDirectory, "config/adm/").apply {
         try {
             moveOldConfig(this)
-            if (isFile) delete() // Delete old bugged files that prevent creating the directory
+            if (isFile) delete() // old bugged file blocks mkdir
             if (!exists()) mkdirs()
         } catch (e: Exception) {
             println("Error initializing module config\n${e.message}")
@@ -56,7 +52,7 @@ object AdmMod : ClientModInitializer {
     val version: Version by lazy { FabricLoader.getInstance().getModContainer(MOD_ID).orElseThrow().metadata.version }
     val scope = CoroutineScope(SupervisorJob() + EmptyCoroutineContext)
 
-    /** Settings from before the file was adm-config.json. Odin's are imported once by Pepsi's ModTakeover. */
+    // Pre-adm-config.json settings; Odin's imported once by ModTakeover.
     private fun moveOldConfig(dir: File) {
         val file = File(dir, "adm-config.json")
         if (!file.exists()) File(dir, "config.json").takeIf { it.isFile }?.renameTo(file)
@@ -65,11 +61,17 @@ object AdmMod : ClientModInitializer {
     override fun onInitializeClient() {
         FeatureRendererRegistry.register(NoDepthFeatureRenderer.TYPE) { NoDepthFeatureRenderer() }
 
-        ClientCommandRegistrationCallback.EVENT.register { dispatcher, _ ->
+        val cachedCommandNodes by lazy {
+            val temp = com.mojang.brigadier.CommandDispatcher<net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource>()
             arrayOf(
                 soopyCommand,
-                dungeonWaypointsCommand, cataCommand
-            ).forEach { commodore -> commodore.register(dispatcher) }
+                dungeonWaypointsCommand, cataCommand, pfsCommand, *PvCommand.commands.toTypedArray()
+            ).forEach { commodore -> commodore.register(temp) }
+            temp.root.children.toList()
+        }
+
+        ClientCommandRegistrationCallback.EVENT.register { dispatcher, _ ->
+            for (node in cachedCommandNodes) dispatcher.root.addChild(node)
         }
 
         listOf(

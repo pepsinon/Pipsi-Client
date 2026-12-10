@@ -1,7 +1,10 @@
 package com.adm.clickgui.settings.impl
 
+import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
+import com.engineerclient.hud.HudPhaseRules
+import com.engineerclient.hud.HudPhases
 import com.adm.clickgui.settings.SettingState
 import com.adm.AdmMod.mc
 import net.minecraft.client.gui.GuiGraphicsExtractor
@@ -12,13 +15,16 @@ open class HudElement(
     var scale: Float,
     enabled: Boolean = true,
 ) {
-    // Kept as a share of the screen so the HUD stays put across window and GUI scale changes; pixels until the window has a size.
+    // screen fraction -> stable across window/GUI scale changes; px until window has a size
     private var shareX = Double.NaN
     private var shareY = Double.NaN
     private var pixelX = x
     private var pixelY = y
 
     var id = ""
+
+    var phases = HudPhaseRules.ALWAYS
+        set(v) { if (field != v) { field = v; HudPhases.changed() } }
 
     var link: String? = null
         private set
@@ -118,26 +124,23 @@ open class HudElement(
     var height: Int = 0
         private set
 
-    /** The scale this HUD is actually drawn at: its own [scale], times the client-wide multiplier. */
-    val effectiveScale: Float get() = scale * globalScale()
-
-    val scaledWidth: Int get() = (width * effectiveScale).toInt()
-    val scaledHeight: Int get() = (height * effectiveScale).toInt()
+    val scaledWidth: Int get() = (width * scale).toInt()
+    val scaledHeight: Int get() = (height * scale).toInt()
 
     var contentWidth: Int = 0
         private set
     private var widest = 0
-    /** The editor example's width, saved: a HUD in the middle third stays centred on the box it was placed as. */
     private var placedWidth = 0
     private val anchorWidth: Int get() = if (placedWidth > 0) placedWidth else widest
 
-    // A HUD in the middle third centres what it draws on its placed box, wider or narrower than it.
-    // Drawn before it's measured, so a HUD's first frame goes by the last width shown (kept while hidden).
-    // Lists that read down a left edge (icons then text) stay left-aligned wherever they are placed.
+    // middle-third HUD centres content on placed box (placedWidth = editor example width, saved). Drawn before measure
+    // -> uses last shown width (kept while hidden), the box itself until first shown; a changed offset bumps layoutEpoch
+    // so the retained layer redraws next frame. leftAlign: icon+text lists stay left anywhere.
     var leftAlign = false
-    val centerOffset: Int get() = if (!leftAlign && inMiddle()) (anchorWidth - contentWidth) / 2 else 0
+    val centerOffset: Int get() = if (!leftAlign && inMiddle()) centered(anchorWidth, contentWidth) else 0
 
     fun onMeasured(measuredWidth: Int, measuredHeight: Int, example: Boolean = false) {
+        val before = centerOffset
         if (measuredWidth > 0) contentWidth = measuredWidth
         widest = if (example) measuredWidth else maxOf(widest, measuredWidth)
         if (example && measuredWidth > 0) placedWidth = measuredWidth
@@ -147,12 +150,13 @@ open class HudElement(
             else -> measuredWidth
         }
         height = measuredHeight
+        if (centerOffset != before) layoutEpoch++
     }
 
     fun inMiddle(): Boolean {
         val w = liveWidth()
         if (w == 0) return false
-        val middle = x + ((if (width > 0) width else anchorWidth) * effectiveScale).toInt() / 2
+        val middle = x + ((if (width > 0) width else anchorWidth) * scale).toInt() / 2
         return middle > w / 3 && middle < w * 2 / 3
     }
 
@@ -188,6 +192,7 @@ open class HudElement(
             json.addProperty("lx", linkDx)
             json.addProperty("ly", linkDy)
         }
+        json.add("phases", HudPhaseRules.write(phases) ?: JsonArray())
         return json
     }
 
@@ -203,16 +208,18 @@ open class HudElement(
         link = element.get("link")?.asString
         linkDx = element.get("lx")?.asInt ?: 0
         linkDy = element.get("ly")?.asInt ?: 0
+        // absent only in configs from before PhaseSetting -> keep its migrated value
+        element.get("phases")?.let { phases = HudPhaseRules.read(it) }
     }
 
     companion object {
         var resolve: (String) -> HudElement? = { null }
+        var layoutEpoch = 0
+            private set
+
+        fun centered(box: Int, content: Int) = if (content > 0) (box - content) / 2 else 0
         const val MIN_SCALE = 0.5f
         const val MAX_SCALE = 5f
-
-        /** Client-wide multiplier applied on top of every HUD's own [scale]. Set by the HUD Scale module. */
-        @JvmStatic
-        var globalScale: () -> Float = { 1f }
     }
 }
 
@@ -220,7 +227,7 @@ fun GuiGraphicsExtractor.drawAtHud(hud: HudElement, content: GuiGraphicsExtracto
     val pose = pose()
     pose.pushMatrix()
     pose.translate(hud.x.toFloat(), hud.y.toFloat())
-    pose.scale(hud.effectiveScale)
+    pose.scale(hud.scale)
     content()
     pose.popMatrix()
 }
