@@ -46,16 +46,16 @@ jobs:
       - name: Package
         run: |
           jar="$(ls build/libs/*-nodev.jar | head -n 1)"
-          name="PepsiClient-$MC.jar"
+          name="VoidClient-$MC.jar"
           cp "$jar" "$name"
           # The in-game update checker reads this instead of guessing from the tag.
           printf '{"version":"%s","minecraft":"%s","jar":"%s"}\n' "$EC_VERSION" "$MC" "$name" > version.json
       - name: Keep the build
         uses: actions/upload-artifact@v4
         with:
-          name: PepsiClient-${{ github.sha }}
+          name: VoidClient-${{ github.sha }}
           path: |
-            PepsiClient-*.jar
+            VoidClient-*.jar
             version.json
           retention-days: 30
       - name: Publish
@@ -65,7 +65,7 @@ jobs:
           NOTES: ${{ inputs.notes }}
         run: |
           tag="v$EC_VERSION"
-          name="PepsiClient-$MC.jar"
+          name="VoidClient-$MC.jar"
           url="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$name"
           if [ -n "$NOTES" ]; then subject="$NOTES"; else subject="$(git log -1 --pretty=%s)"; fi
           notes="$(printf '**What is new:** %s\n\n**[Download %s for Minecraft %s](%s)**\n\nPut the jar in your `mods` folder. Needs Fabric, Fabric API and Fabric Language Kotlin.' "$subject" "$name" "$MC" "$url")"

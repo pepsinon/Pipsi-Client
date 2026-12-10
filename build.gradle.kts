@@ -14,12 +14,12 @@ plugins {
 
 apply(plugin = "net.fabricmc.fabric-loom")
 
-group = "com.engineerclient"
+group = "com.voidclient"
 // EC_VERSION from release workflow (2026.10.8+abc1234); local builds (ec-build) use GITHUB_REF_NAME.
 version = providers.environmentVariable("EC_VERSION").orElse(providers.environmentVariable("GITHUB_REF_NAME").map { it.removePrefix("v") }).getOrElse("dev")
 
 base {
-    archivesName.set("engineerclient")
+    archivesName.set("voidclient")
 }
 
 val genLinesDir = layout.buildDirectory.dir("generated/lines")
