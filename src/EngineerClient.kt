@@ -69,7 +69,7 @@ object EngineerClient : ClientModInitializer {
         if (!o.exclusiveFullscreen().get()) return
         o.exclusiveFullscreen().set(false)
         o.save()
-        logger.info("[ec] exclusive fullscreen off (it breaks on Wayland once the game loses focus)")
+        logger.info("[pc] exclusive fullscreen off (it breaks on Wayland once the game loses focus)")
     }
 
     // KDE Wayland: FS window auto-minimized on focus loss returns blank (game never sees restore, skips frames).
@@ -115,13 +115,13 @@ object EngineerClient : ClientModInitializer {
     }
 
     override fun onInitializeClient() {
-        try { ConfigMigration.rename(mc.gameDirectory.toPath()) } catch (t: Throwable) { logger.warn("[ec] moving Engineer Client's settings to ADM failed", t) }
-        try { ConfigMigration.run(com.adm.AdmMod.configFile.toPath()) } catch (t: Throwable) { logger.warn("[ec] module settings migration failed", t) }
+        try { ConfigMigration.rename(mc.gameDirectory.toPath()) } catch (t: Throwable) { logger.warn("[pc] moving Pepsi Client's settings to ADM failed", t) }
+        try { ConfigMigration.run(com.adm.AdmMod.configFile.toPath()) } catch (t: Throwable) { logger.warn("[pc] module settings migration failed", t) }
         val firstRun = EcConfig.load()
         net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.JOIN.register { _, _, _ -> EcConfig.migrateRoleBindings(); ModTakeover.announce(); warmDungeonAssets() }
 
         // ADM addon path: own ClickGUI panel "Engineer Client", config config/core/addons/engineerclient.json
-        ModuleManager.registerModules(ModuleConfig("engineerclient.json"), *MODULES.toTypedArray())
+        ModuleManager.registerModules(ModuleConfig("pepsi.json"), *MODULES.toTypedArray())
         safely("subscribe enabled") { subscribeEnabled(MODULES) }
         safely("lossless logger") { com.engineerclient.adr.LosslessBridge.init() }
 
@@ -229,7 +229,7 @@ object EngineerClient : ClientModInitializer {
         com.engineerclient.misc.Zpew.register()
         com.engineerclient.misc.I4Complete.register()
         EcLog.open(mc.gameDirectory.toPath(), listOf(
-            "engineerclient ${FabricLoader.getInstance().getModContainer("engineerclient").map { it.metadata.version.friendlyString }.orElse("?")}",
+            "pepsi ${FabricLoader.getInstance().getModContainer("engineerclient").map { it.metadata.version.friendlyString }.orElse("?")}",
         ))
         // player unknown until login
         ClientTickEvents.END_CLIENT_TICK.register(object : ClientTickEvents.EndTick {
@@ -242,7 +242,7 @@ object EngineerClient : ClientModInitializer {
 
         registerCommand()
 
-        logger.info("[ec] initialized — class stash=${EcConfig.data.lastKnownClass}")
+        logger.info("[pc] initialized — class stash=${EcConfig.data.lastKnownClass}")
     }
 
     // ADM subscribes a module only on toggle (onEnable) or alwaysActive: toggled=true + saved "enabled" -> never subscribed,
@@ -250,14 +250,14 @@ object EngineerClient : ClientModInitializer {
     fun subscribeEnabled(modules: Iterable<com.adm.features.Module>) {
         val fixed = modules.filter { it.enabled && !it.alwaysActive && it !in EventBus.activeSubscribers }
         for (m in fixed) EventBus.subscribe(m)
-        if (fixed.isNotEmpty()) logger.info("[ec] on but left off ADM's event bus, subscribed: ${fixed.joinToString { it.name }}")
+        if (fixed.isNotEmpty()) logger.info("[pc] on but left off ADM's event bus, subscribed: ${fixed.joinToString { it.name }}")
     }
 
     inline fun safely(what: String, block: () -> Unit) {
         try {
             block()
         } catch (t: Throwable) {
-            logger.error("[ec] $what failed", t)
+            logger.error("[pc] $what failed", t)
         }
     }
 
@@ -272,33 +272,33 @@ object EngineerClient : ClientModInitializer {
     // promote.sh flips to false for public ADM build -> hides unfinished ADS buttons (full run, GUI)
     const val BETA = true
 
-    const val PREFIX = "§8[§6EC§8] "
+    const val PREFIX = "§8[§6PC§8] "
 
     fun msg(text: String) = chat(PREFIX + text)
 
     fun msg(text: Component) = chat(Component.literal(PREFIX).append(text))
 
     // other files add subcommands under these
-    val COMMANDS = listOf("adm", "ADM", "advanceddungeonsmod", "eclient", "ea", "eec", "em")
+    val COMMANDS = listOf("pepsi", "PEPSI", "pepsiclient", "eclient", "ea", "eec", "em")
 
     // other files append lines
     val HELP = mutableListOf(
         "${PREFIX}§7commands:",
-        "§f /adm keybinds§7 — Command Keybinds",
-        "§f /adm worth§7 — what the held item is worth, part by part",
-        "§f /adm log§7 [mark <note>] — the session log; §f/adm memreport",
+        "§f /pepsi keybinds§7 — Command Keybinds",
+        "§f /pepsi worth§7 — what the held item is worth, part by part",
+        "§f /pepsi log§7 [mark <note>] — the session log; §f/pepsi memreport",
     )
 
     private val OD = Regex("""^(?i)(od|odin)(\s+|$)""")
     private val FLOOR = Regex("""^(?i)(e|[fm][1-7])$""")
 
-    fun admCommand(command: String): String {
+    fun pepsiCommand(command: String): String {
         val m = OD.find(command) ?: return command
         val rest = command.substring(m.range.last + 1).trim()
-        return if (FLOOR.matches(rest)) rest.lowercase() else "adm $rest".trim()
+        return if (FLOOR.matches(rest)) rest.lowercase() else "pepsi $rest".trim()
     }
 
-    // extra lines stamped under /adm log mark; other files add
+    // extra lines stamped under /pepsi log mark; other files add
     val markLines = mutableListOf<() -> List<String>>()
 
     private fun mark(note: String) {
@@ -327,7 +327,7 @@ object EngineerClient : ClientModInitializer {
             dispatcher.register(termsim)
             // tree built fresh per alias (Brigadier literals case-sensitive): bare redirect skips root executes on alias
             val core = com.mojang.brigadier.CommandDispatcher<net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource>()
-                .also { com.adm.commands.mainCommand.register(it) }.root.getChild("adm").children
+                .also { com.adm.commands.mainCommand.register(it) }.root.getChild("pepsi").children
             for (name in COMMANDS) dispatcher.register(
                 literal(name).apply { core.forEach { then(it) } }
                     .executes { mc.schedule { mc.setScreenAndShow(com.engineerclient.gui.AdmClickGui) }; 1 }
@@ -352,7 +352,7 @@ object EngineerClient : ClientModInitializer {
                     .then(literal("log")
                         .executes { ctx ->
                             ctx.source.sendFeedback(Component.literal("${EngineerClient.PREFIX}§7log: §f${EcLog.path ?: "not open"}"))
-                            ctx.source.sendFeedback(Component.literal("§7 send that file to debug a run; §f/adm log mark <note>§7 stamps a note into it"))
+                            ctx.source.sendFeedback(Component.literal("§7 send that file to debug a run; §f/pepsi log mark <note>§7 stamps a note into it"))
                             1
                         }
                         .then(literal("mark")
