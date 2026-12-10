@@ -1,12 +1,10 @@
 package com.engineerclient.misc
 
-import com.adm.events.InputEvent
 import com.adm.events.LevelEvent
 import com.adm.events.MessageEvent
 import com.adm.events.TickEvent
 import com.adm.events.core.on
 import com.adm.events.core.onSend
-import com.mojang.blaze3d.platform.InputConstants
 import com.adm.AdmMod.mc
 import com.adm.events.core.SubscribeWhile
 import com.adm.features.impl.dungeon.map.DungeonScan
@@ -453,38 +451,7 @@ object Zpew {
             if (debug) log("CLICK ${if (c.ether) "ether" else if (c.witherImpact) "hype" else "aotv"} yaw=${c.yaw} pitch=${c.pitch} sneak=${c.sneaking}${if (c.ether) " sneakAge=${ticks - lastSneakStartTick}" else ""}${if (c.swimming) " swim" else ""} dist=${c.distance} counts=$counts block=$usedBlockClick on=${c.block} hit=${mc.hitResult?.type} own=${c.own.replace(' ', ',')} player=${fmt(serverFrom)} ping=${com.adm.utils.ServerUtils.currentPing}")
             sync("click")
         }
-        // Left-click teleport rebind: left click with AOTV/AOTE/Hyperion = regular teleport;
-        // shift+left click with etherwarp item = etherwarp. No automation — just sends the teleport.
-        on<InputEvent> {
-            if (!enabled) return@on
-            if (key.type != InputConstants.Type.MOUSE || key.value != InputConstants.MOUSE_BUTTON_LEFT) return@on
-            cancel()
-            val p = mc.player ?: return@on
-            val stack = p.mainHandItem
-            if (p.isShiftKeyDown && stack.isEtherwarpItem() != null && etherwarp) {
-                val id = stack.itemId
-                val distance = Etherwarp.getEtherwarpDistance(stack.customData)
-                val c = Click(true, p.yRot, p.xRot, true, distance.toDouble(), swimming = p.pose == Pose.SWIMMING)
-                c.own = "${p.yRot} ${p.xRot}"
-                val serverFrom = doubleArrayOf(p.x, p.y, p.z)
-                c.from = serverFrom
-                c.predicted = land(serverFrom, c)
-                queue.click(c, serverTicks.get(), serverFrom, true, ticks)
-                return@on
-            }
-            val id = stack.itemId
-            val distance = when {
-                id == "ASPECT_OF_THE_END" || id == "ASPECT_OF_THE_VOID" -> if (aotv) 8 + stack.customData.getInt("tuned_transmission").orElse(0) else return@on
-                id in WITHER_BLADES && stack.customData.getListOrEmpty("ability_scroll").size == 3 -> if (hyperion) 10 else return@on
-                else -> return@on
-            }
-            val c = Click(false, p.yRot, p.xRot, false, distance.toDouble(), id in WITHER_BLADES, swimming = p.pose == Pose.SWIMMING)
-            c.own = "${p.yRot} ${p.xRot}"
-            val serverFrom = doubleArrayOf(p.x, p.y, p.z)
-            c.from = serverFrom
-            c.predicted = land(serverFrom, c)
-            queue.click(c, serverTicks.get(), serverFrom, true, ticks)
-        }
+        // Left-click teleport rebind removed - players use normal right-click to teleport
 
         SubscribeWhile.add(this, { reset(); wasEnabled = false }) { enabled }
     }
