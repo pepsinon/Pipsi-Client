@@ -31,12 +31,12 @@ object UpdateCheck {
         constructor(version: String, note: String, hard: String, now: String) : this(version, note, hard, now, "")
     }
 
-    private const val REPO = "https://github.com/SoftwareEngineerAndrew/engineerClient"
+    private const val REPO = "https://github.com/pepsinon/Pipsi-Client"
     private val devgineer get() = EngineerClient.devgineer
     private val mc by lazy { FabricLoader.getInstance().getModContainer("minecraft").map { it.metadata.version.friendlyString }.orElse("") }
     private val mine by lazy { FabricLoader.getInstance().getModContainer("engineerclient").map { it.metadata.version.friendlyString }.orElse("") }
-    private val jarUrl get() = "$REPO/releases/download/release-$mc/EngineerClient-$mc${if (devgineer) "-Devgineer" else ""}.jar"
-    private val seenFile by lazy { FabricLoader.getInstance().configDir.resolve("engineerclient").resolve("update-seen.txt") }
+    private val jarUrl get() = "$REPO/releases/latest/download/VoidClient-$mc.jar"
+    private val seenFile by lazy { FabricLoader.getInstance().configDir.resolve("voidclient").resolve("update-seen.txt") }
 
     @Volatile private var found: Update? = null
     private var toldThisLaunch = false
@@ -77,8 +77,8 @@ object UpdateCheck {
             for (name in EngineerClient.COMMANDS) dispatcher.register(literal(name).then(literal("update").executes { sendLink(); 1 }
                 .then(literal("install").executes { download(); 1 })))
         }
-        EngineerClient.HELP += "§f /adm update§7 — the link to the newest EngineerClient jar"
-        EngineerClient.HELP += "§f /adm update install§7 — downloads it and swaps it in when the game closes"
+        EngineerClient.HELP += "§f /void update§7 — the link to the newest Void Client jar"
+        EngineerClient.HELP += "§f /void update install§7 — downloads it and swaps it in when the game closes"
         if (!VERSION.matches(mine) || mc.isEmpty()) return
         ClientPlayConnectionEvents.JOIN.register { _, _, client -> client.execute { EngineerClient.safely("update check") { onJoin() } } }
         Thread.ofVirtual().name("adm-update").start {
@@ -111,17 +111,17 @@ object UpdateCheck {
         if (alerted == u.version) return
         alerted = u.version
         tell(u, "§c§l")
-        com.adm.utils.alert("§c§lUpdate EngineerClient")
+        com.adm.utils.alert("§c§lUpdate Void Client")
     }
 
     private fun tell(u: Update, colour: String) {
-        val line = Component.literal("$colour EngineerClient ${u.version} is out §7(you have $mine)$colour" + if (u.note.isNotEmpty()) ": §f${u.note} " else " ")
+        val line = Component.literal("$colour Void Client ${u.version} is out §7(you have $mine)$colour" + if (u.note.isNotEmpty()) ": §f${u.note} " else " ")
         EngineerClient.msg(line.append(link()))
     }
 
     // Lines before centring; download button goes under.
     fun block(mine: String, u: Update): List<String> = buildList {
-        add("§c§lEngineerClient is out of date!")
+        add("§c§lVoid Client is out of date!")
         add("§7You have §c$mine§7, the newest is §a${u.version}")
         if (u.note.isNotEmpty()) add("§f${u.note}")
     }
@@ -153,7 +153,7 @@ object UpdateCheck {
             level(mine, u) == Level.NONE -> "§a(you have the newest, $mine)"
             else -> "§e(${u.version} is out, you have $mine)"
         }
-        EngineerClient.msg(Component.literal("§7EngineerClient jar: ").append(link()).append(Component.literal(" $state")))
+        EngineerClient.msg(Component.literal("§7Void Client jar: ").append(link()).append(Component.literal(" $state")))
         EngineerClient.msg(Component.literal("§8 $jarUrl"))
     }
 
@@ -172,7 +172,7 @@ object UpdateCheck {
         }
         val jar = current ?: return
         val up = u ?: return
-        EngineerClient.msg("§7Downloading EngineerClient ${up.version}...")
+        EngineerClient.msg("§7Downloading Void Client ${up.version}...")
         Thread.ofVirtual().name("adm-update-download").start {
             val result = runCatching {
                 val http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL).connectTimeout(Duration.ofSeconds(10)).build()
@@ -197,7 +197,7 @@ object UpdateCheck {
                 result.onSuccess { file ->
                     if (staged == null) Runtime.getRuntime().addShutdownHook(Thread({ swap(jar) }, "adm-update-swap"))
                     staged = file
-                    EngineerClient.msg("§aEngineerClient ${up.version} downloaded; it goes in when the game closes.")
+                    EngineerClient.msg("§aVoid Client ${up.version} downloaded; it goes in when the game closes.")
                 }.onFailure { EngineerClient.msg("§cUpdate failed: ${it.message}") }
             }
         }
