@@ -31,7 +31,7 @@ object UpdateCheck {
         constructor(version: String, note: String, hard: String, now: String) : this(version, note, hard, now, "")
     }
 
-    private const val REPO = "https://github.com/pepsinon/Pipsi-Client"
+    private const val REPO = "https://github.com/pepsinon/Void-Client"
     private val devgineer get() = EngineerClient.devgineer
     private val mc by lazy { FabricLoader.getInstance().getModContainer("minecraft").map { it.metadata.version.friendlyString }.orElse("") }
     private val mine by lazy { FabricLoader.getInstance().getModContainer("engineerclient").map { it.metadata.version.friendlyString }.orElse("") }
