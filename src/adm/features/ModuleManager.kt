@@ -16,6 +16,7 @@ import com.adm.features.impl.boss.*
 import com.adm.features.impl.dungeon.*
 import com.adm.features.impl.dungeon.dungeonwaypoints.DungeonWaypoints
 import com.adm.features.impl.dungeon.map.DungeonMap
+import com.adm.features.impl.m4.*
 import com.adm.features.impl.dungeon.puzzlesolvers.PuzzleSolvers
 import com.adm.features.impl.render.*
 import com.adm.features.impl.skyblock.*
@@ -43,16 +44,18 @@ object ModuleManager {
         com.adm.clickgui.settings.impl.HudElement.resolve = { id -> hudSettingsCache.firstOrNull { it.hud.id == id }?.hud }
     }
 
-    private val HUD_LAYER: Identifier = fromNamespaceAndPath(AdmMod.MOD_ID, "adm_hud")
+    @JvmField val HUD_LAYER: Identifier = fromNamespaceAndPath(AdmMod.MOD_ID, "adm_hud")
 
     init {
         registerModules(config = ModuleConfig(file = File(AdmMod.configFile, "adm-config.json")),
             PuzzleSolvers, BlessingDisplay, LeapMenu, SecretClicked, Mimic,
             DoorHighlight, BloodCamp, TerracottaTimer, LividSolver,
-            InvincibilityTimer, M4, StormLastBreath, DungeonWaypoints, BetterPartyFinder, Croesus, MageBeam,
+            InvincibilityTimer, StormLastBreath, DungeonWaypoints, BetterPartyFinder, Croesus, MageBeam,
             DungeonMap, ClassColors, AbilityKeybind,
 
             MelodyMessage, WitherDragons,
+
+            BearTimer, M4Waypoints, M4Highlight, StunTimer, Rabbits, M4Titles, MobCounter, BlockOverkill, HideCrowd, HideSpiritTags,
 
             ClickGUIModule, Camera, Etherwarp, PlayerSize,
             PlayerDisplay, Highlight, GyroWand,
@@ -60,6 +63,7 @@ object ModuleManager {
             ChatCommands, Ragnarock, SpringBoots, MenuKeybinds,
             CommandKeybinds, SlotBinds, Splits, PetDisplay,
         )
+        M4.start()
 
         on<InputEvent> {
             for (setting in keybindSettingsCache) {
@@ -68,6 +72,8 @@ object ModuleManager {
         }
 
         HudElementRegistry.attachElementBefore(VanillaHudElements.SLEEP, HUD_LAYER, ModuleManager::render)
+        // our element is drawn by the retained cache, not "third-party": excluded when deriving which HUD roots have mods attached
+        io.github.aeterna.gui.HudRegistryScan.setOwnLayer(HUD_LAYER)
     }
 
     fun registerModules(config: ModuleConfig, vararg modules: Module) {

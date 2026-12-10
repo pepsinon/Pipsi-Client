@@ -1,6 +1,7 @@
 package com.engineerclient.terminals
 
 import com.engineerclient.EngineerClient.mc
+import com.adm.events.core.GateState
 import com.engineerclient.hud.EngineerHudCache
 import com.engineerclient.practice.TermInfo
 import com.adm.events.EntityEvent
@@ -17,6 +18,8 @@ import com.adm.utils.skyblock.dungeon.M7Phases
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.world.entity.decoration.ArmorStand
 import net.minecraft.world.phys.AABB
+import com.engineerclient.render.overlay.OverlayLayer
+import com.engineerclient.render.overlay.OverlayOwner
 
 object TermStatus {
     enum class Show(private val label: String, val terminals: Boolean, val devices: Boolean, val levers: Boolean) {
@@ -135,7 +138,7 @@ object TermStatus {
             on<LevelEvent.Load> { inactive.clear(); shouldRender = false; resetState() }
         }
         Live.listen({ TerminalSection.statusOn && P3Terminals.inF7Boss() }, ::off) {
-            on<EntityEvent.SetData> {
+            on<EntityEvent.SetData>(gate = GateState.F7) {
                 val stand = entity as? ArmorStand ?: return@on
                 if (DungeonUtils.getF7Phase() == M7Phases.P3) track(stand)
             }
@@ -154,13 +157,17 @@ object TermStatus {
                     for (stand in inactive.keys) stand.isCustomNameVisible = !hide
                 }
                 if (!TerminalSection.waypoints || DungeonUtils.getF7Phase() != M7Phases.P3) return@on
+                // retained waypoint boxes (World Overlays): content-keyed (inactive set, stand boxes, look settings)
+                boxLayer.drawContent(this) { batch ->
+                    if (TerminalSection.waypointStyle.box) inactive.forEach { (stand, kind) ->
+                        if (kind.label == null || !kind.shown) return@forEach
+                        val box = if (kind == Kind.Lever) AABB.unitCubeFromLowerCorner(stand.position().addVec(-0.5, z = -0.5)) else stand.boundingBox
+                        batch.outline(box, TerminalSection.waypointColor, depth = !TerminalSection.waypointsThroughWalls)
+                    }
+                }
                 inactive.forEach { (stand, kind) ->
                     val label = kind.label?.takeIf { kind.shown } ?: return@forEach
                     val look = TerminalSection.waypointStyle
-                    if (look.box) {
-                        val box = if (kind == Kind.Lever) AABB.unitCubeFromLowerCorner(stand.position().addVec(-0.5, z = -0.5)) else stand.boundingBox
-                        drawWireFrameBox(box, TerminalSection.waypointColor, depth = !TerminalSection.waypointsThroughWalls)
-                    }
                     val n = if (TerminalSection.waypointNumbers && kind == Kind.Terminal) P3Terminals.of(stand) else -1
                     if (n >= 0) {
                         val number = P3Terminals.all[n].label.removePrefix("T")
@@ -173,6 +180,8 @@ object TermStatus {
     }
 
     private object Live
+
+    private val boxLayer = OverlayLayer(OverlayOwner.TERM_STATUS, "waypoints")
 
     private fun off() {
         if (namesHidden || TerminalSection.hideDefaultNames) for (stand in inactive.keys) stand.isCustomNameVisible = true

@@ -9,15 +9,19 @@ import com.adm.clickgui.settings.impl.NumberSetting
 import com.adm.clickgui.settings.impl.SelectorSetting
 import com.adm.clickgui.settings.impl.StringSetting
 import com.adm.events.*
+import com.adm.events.core.GateState
 import com.adm.events.core.on
 import com.adm.events.core.onReceive
+import com.adm.events.core.onSend
 import com.adm.features.Module
 import com.adm.utils.*
 import com.adm.utils.render.drawBeaconBeam
 import com.adm.utils.render.drawText
-import com.adm.utils.render.drawTracer
-import com.adm.utils.render.BoxBatch
-import com.adm.utils.render.drawBoxes
+import com.engineerclient.render.overlay.BoxBatchKeys
+import com.engineerclient.render.overlay.OverlayKeys
+import com.engineerclient.render.overlay.OverlayLayer
+import com.engineerclient.render.overlay.OverlayOwner
+import com.engineerclient.render.overlay.OverlayTracer
 import com.adm.utils.render.textDim
 import com.adm.utils.skyblock.dungeon.DungeonUtils
 import com.adm.utils.skyblock.dungeon.DungeonClass
@@ -25,6 +29,7 @@ import com.adm.utils.skyblock.dungeon.M7Phases
 import com.engineerclient.hud.EngineerHudCache
 import net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket
 import net.minecraft.network.protocol.game.ClientboundSoundPacket
+import net.minecraft.network.protocol.game.ServerboundAttackPacket
 import net.minecraft.sounds.SoundEvents
 import net.minecraft.world.entity.EntityTypes
 import net.minecraft.world.item.BowItem
@@ -71,7 +76,7 @@ object WitherDragons : Module(
     val sendSpawned by BooleanSetting("Send Dragon Spawned", true, desc = "Sends a message when a dragon has spawned.").withDependency { dragonAlerts }
     val sendSpray by BooleanSetting("Send Ice Sprayed", true, desc = "Sends a message when a dragon has been ice sprayed.").withDependency { dragonAlerts }
     val arrowHits by BooleanSetting("My Arrow Hits", false, desc = "Your own bow hits on the dragon you aim at, added to its death message.").withDependency { dragonAlerts }
-    val partyArrowHits by BooleanSetting("Party Arrow Hits", false, desc = "Every party member's arrows into each dragon, listed in chat when it dies.").withDependency { dragonAlerts }
+    val damageBoard by BooleanSetting("Dragon Damage Leaderboard", false, desc = "When a dragon dies: the damage each EngineerClient player did to it, and everyone's arrows into it. A teammate without EngineerClient is shown only if they're the only one (~ = what's left of the dragon's health).").withDependency { dragonAlerts }
 
     private val lastBreathDropDown by DropdownSetting("Last Breath Dropdown", desc = "Times and aims Last Breath shots to be in your dragon as it spawns.", label = "Last Breath")
     private val lastBreath by BooleanSetting("Last Breath Release", false, desc = "Times and aims each Last Breath shot to be in your dragon as it spawns.").withDependency { lastBreathDropDown }
@@ -112,58 +117,67 @@ object WitherDragons : Module(
 
     val dragonPBs = PersonalBest(this, "DragonPBs")
 
-    private val boxes = BoxBatch()
+    // retained spawn boxes: change only when a dragon dies/respawns (state) or its colour changes
+    private val boxesLayer = OverlayLayer(OverlayOwner.WITHER_DRAGONS, "spawnBoxes")
+    private val tracerLayer = OverlayTracer(OverlayOwner.WITHER_DRAGONS, "tracer")
 
     init {
-        onReceive<ClientboundLevelParticlesPacket> {
+        // Gates (GateState): every handler below but TickEvent.ServerClient returns unless getF7Phase() == P5, so they sit off the
+        // bus outside the F7 boss (F7), and tick/render outside P5 itself (positional, exact at dispatch start).
+        onReceive<ClientboundLevelParticlesPacket>(gate = GateState.F7) {
             if (DungeonUtils.getF7Phase() == M7Phases.P5) handleSpawnPacket(this)
         }
 
         // Hypixel hit ding sent only to shooter
-        onReceive<ClientboundSoundPacket> {
+        onReceive<ClientboundSoundPacket>(gate = GateState.F7) {
             if (arrowHits && sound.value() == SoundEvents.ARROW_HIT_PLAYER && DungeonUtils.getF7Phase() == M7Phases.P5) mc.execute(countHit)
         }
 
-        on<EntityEvent.SetItemSlot> {
+        on<EntityEvent.SetItemSlot>(gate = GateState.F7) {
             if (DungeonUtils.getF7Phase() == M7Phases.P5) DragonCheck.dragonSprayed(this)
         }
 
-        on<EntityEvent.Add> {
+        on<EntityEvent.Add>(gate = GateState.F7) {
             if (DungeonUtils.getF7Phase() != M7Phases.P5) return@on
             if (entity.type == EntityTypes.ENDER_DRAGON) DragonCheck.dragonSpawn(this)
-            else if (partyArrowHits) DragonArrowHits.add(entity)
+            else DragonArrowHits.add(entity)
         }
 
-        on<EntityEvent.Remove> {
-            if (partyArrowHits && DungeonUtils.getF7Phase() == M7Phases.P5) DragonArrowHits.remove(entity)
+        on<EntityEvent.Remove>(gate = GateState.F7) {
+            if (DungeonUtils.getF7Phase() == M7Phases.P5) DragonArrowHits.remove(entity)
         }
 
-        on<TickEvent.End> {
+        onSend<ServerboundAttackPacket>(gate = GateState.F7) {
+            if (DungeonUtils.getF7Phase() == M7Phases.P5) DragonDamage.attacked(entityId)
+        }
+
+        on<TickEvent.End>(gate = GateState.F7_P5) {
             if (DungeonUtils.getF7Phase() != M7Phases.P5) return@on
-            if (partyArrowHits) DragonArrowHits.tick()
+            DragonArrowHits.tick()
+            DragonDamage.tick()
         }
 
-        on<EntityEvent.SetData> {
+        on<EntityEvent.SetData>(gate = GateState.F7) {
             if (DungeonUtils.getF7Phase() != M7Phases.P5) return@on
             DragonCheck.dragonUpdate(this)
         }
 
-        on<BlockUpdateEvent> {
+        on<BlockUpdateEvent>(gate = GateState.F7) {
             if (DungeonUtils.getF7Phase() == M7Phases.P5 && updated.isAir)
                 WitherDragonsEnum.entries.find { it.statuePos == pos }?.setDead(false)
         }
 
-        on<TickEvent.Server> {
+        on<TickEvent.ServerClient> {
             WitherDragonsEnum.entries.forEach {
                 if (it.timeToSpawn > 0) it.timeToSpawn--
                 else if (it.state == WitherDragonState.SPAWNING) it.setAlive(null)
             }
             currentTick++
             if (lastBreath) LastBreathRelease.tick(lastBreathDing)
-            if (arrowStack || aimTarget) mc.execute(stackTick)
+            if (arrowStack || aimTarget) stackTick.run()
         }
 
-        on<RenderExtractEvent> {
+        on<RenderExtractEvent>(gate = GateState.F7_P5) {
             if (DungeonUtils.getF7Phase() == M7Phases.P5) {
                 drawDragons()
                 if (lastBreath && lastBreathBunch) LastBreathRelease.render(this, lastBreathColor)
@@ -171,7 +185,7 @@ object WitherDragons : Module(
             }
         }
 
-        on<MessageEvent.Chat> {
+        on<MessageEvent.Chat>(gate = GateState.F7, chat = com.adm.events.core.ChatKeys.contains("☠ Defeated ")) {
             if (runOver || DungeonUtils.getF7Phase() != M7Phases.P5) return@on
             val i = message.indexOf("☠ Defeated ")
             if (i < 0 || i > 8) return@on
@@ -187,6 +201,7 @@ object WitherDragons : Module(
             runOver = false
             DragonCheck.clear()
             DragonArrowHits.clear()
+            DragonDamage.clear()
             WitherDragonsEnum.reset()
         }
     }
@@ -209,20 +224,27 @@ object WitherDragons : Module(
             if (!label.dragon.isRemoved) drawText(label.text, label.dragon.renderPos, 5f, false)
         }
 
-        boxes.clear()
+        var alive = 0L
+        var colours = 0L
         for (i in dragons.indices) {
             val dragon = dragons[i]
             if (dragonTimer && dragon.timeToSpawn > 0)
                 drawText(timerLabel(dragon), spawnCenters[i], if (displayStyle == DisplayStyle.BLADE) 8f else 5f, false)
             if (dragon.state == WitherDragonState.DEAD) continue
-            if (dragonBoxes) boxes.outline(dragon.aabbDimensions, dragon.color, depth = true)
+            alive = alive or (1L shl i)
+            colours = BoxBatchKeys.mix(colours, dragon.color.rgba)
             if (lbStands) drawBeaconBeam(dragon.lbStand, dragon.color, lbStandHeight)
         }
-        drawBoxes(boxes)
+        if (dragonBoxes && alive != 0L) boxesLayer.draw(this, OverlayKeys.versioned(OverlayKeys.L_DRAGONS, alive, colours)) { batch ->
+            for (i in dragons.indices) {
+                val dragon = dragons[i]
+                if (dragon.state != WitherDragonState.DEAD) batch.outline(dragon.aabbDimensions, dragon.color, depth = true)
+            }
+        }
 
         if (!dragonTracers || mc.player == null) return
         val target = myDragon() ?: return
-        drawTracer(spawnCenters[target.ordinal], target.color, true)
+        tracerLayer.draw(this, spawnCenters[target.ordinal], target.color, true)
     }
 
     private val stackTick = Runnable { ArrowStack.tick(arrowStack, stackDing, stackSolo) }

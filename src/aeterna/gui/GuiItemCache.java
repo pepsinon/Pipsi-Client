@@ -2,25 +2,24 @@ package io.github.aeterna.gui;
 
 import io.github.aeterna.Aeterna;
 import io.github.aeterna.ComponentVersionHolder;
+import io.github.aeterna.ItemModelInputs;
+import io.github.aeterna.ItemRoots;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMaps;
-import java.io.BufferedReader;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.WeakHashMap;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Predicate;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.item.ItemModel;
+import net.minecraft.client.renderer.item.ItemModelResolver;
 import net.minecraft.client.renderer.item.TrackingItemStackRenderState;
 import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.resources.Identifier;
-import net.minecraft.server.packs.resources.Resource;
-import net.minecraft.server.packs.resources.ResourceManager;
-import net.minecraft.util.Util;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemDisplayContext;
@@ -30,7 +29,8 @@ import net.minecraft.world.item.component.ResolvableProfile;
 import net.minecraft.world.level.Level;
 import org.jspecify.annotations.Nullable;
 
-// caches TrackingItemStackRenderState so GUI/HUD items skip ItemModelResolver.updateForTopItem per frame
+// caches TrackingItemStackRenderState so GUI/HUD items skip ItemModelResolver.updateForTopItem per frame. The root model is the
+// one vanilla resolves with after every mod hook (ItemRoots); shared entries are keyed by it.
 public final class GuiItemCache {
    private static final int MAX_SHARED_ENTRIES = 512;
    private static final WeakHashMap<ItemStack, InstanceEntry> INSTANCE_CACHE = new WeakHashMap<>(256);
@@ -41,13 +41,15 @@ public final class GuiItemCache {
       }
    };
 
-   private static final Key LOOKUP_KEY = new Key(0, 0, false, false, ItemStack.EMPTY);
-   private static final AtomicBoolean CUSTOM_DATA_SCAN_STARTED = new AtomicBoolean();
-   private static volatile boolean customDataAffectsModels;
-   private static volatile boolean customDataNeedsCacheClear;
+   private static final Key LOOKUP_KEY = new Key(0, 0, false, null, ItemStack.EMPTY);
 
    public static long hits;
    public static long misses;
+
+   // NON_VISUAL: components neither a model (outside a decision node) nor a look-swapping hook reads. custom_data / custom_name /
+   // item_name stay visual: pack disablers and retexture mods pick roots and head skins from them.
+   public static final Predicate<DataComponentType<?>> NON_VISUAL = GuiItemCache::isNonVisualComponent;
+   private static final Predicate<DataComponentType<?>> IGNORE_NOTHING = type -> false;
 
    private GuiItemCache() {
    }
@@ -55,22 +57,27 @@ public final class GuiItemCache {
    public static void clear() {
       INSTANCE_CACHE.clear();
       SHARED_CACHE.clear();
-      LOOKUP_KEY.set(0, 0, false, false, ItemStack.EMPTY);
-      CUSTOM_DATA_SCAN_STARTED.set(false);
-      customDataAffectsModels = false;
-      customDataNeedsCacheClear = false;
+      LOOKUP_KEY.set(0, 0, false, null, ItemStack.EMPTY);
    }
 
    public static @Nullable TrackingItemStackRenderState getOrResolve(
       Minecraft mc, @Nullable LivingEntity entity, @Nullable Level level, ItemStack stack, int seed
    ) {
-      if (!Aeterna.enabled || !Aeterna.guiItemCache || stack.isEmpty()) {
+      if (!Aeterna.enabled || !Aeterna.guiItemCache) {
          return null;
       }
-      if (customDataNeedsCacheClear) {
-         customDataNeedsCacheClear = false;
-         INSTANCE_CACHE.clear();
-         SHARED_CACHE.clear();
+      return lookup(mc, mc.getItemModelResolver(), entity, level, stack, seed);
+   }
+
+   /** getOrResolve past the engine switches; {@code mc} is only read for the legacy (model inputs off) path's player checks. */
+   public static @Nullable TrackingItemStackRenderState lookup(
+      @Nullable Minecraft mc, ItemModelResolver resolver, @Nullable LivingEntity entity, @Nullable Level level, ItemStack stack, int seed
+   ) {
+      if (stack.isEmpty()) {
+         return null;
+      }
+      if (GuiWaveStats.itemModelInputs) {
+         return getOrResolveClassified(resolver, entity, level, stack, seed);
       }
       if (!isCacheable(stack, mc, entity)) {
          return null;
@@ -100,14 +107,16 @@ public final class GuiItemCache {
          }
       }
 
-      if (inst == null && !isProfileReady(stack, mc)) {
+      if (inst == null && !isProfileReady(stack)) {
          return null;
       }
 
-      boolean includeCustomData = shouldIncludeCustomData(mc);
-      int hash = visualHash(stack, includeCustomData);
-      LOOKUP_KEY.set(hash, seed, hasEntity, includeCustomData, stack);
+      ItemRoots.Root root = ItemRoots.of(resolver, stack, ItemDisplayContext.GUI, level, entity, seed);
+      ItemStack drawn = root.drawn(stack);
+      int hash = visualHash(drawn);
+      LOOKUP_KEY.set(hash, seed, hasEntity, root.model, drawn);
       TrackingItemStackRenderState shared = SHARED_CACHE.get(LOOKUP_KEY);
+      LOOKUP_KEY.set(0, 0, false, null, ItemStack.EMPTY);
       if (shared != null) {
          hits++;
          recordInstance(stack, inst, item, comps, version, seed, hasEntity, shared);
@@ -115,56 +124,144 @@ public final class GuiItemCache {
       }
 
       TrackingItemStackRenderState resolved = new TrackingItemStackRenderState();
-      mc.getItemModelResolver().updateForTopItem(resolved, stack, ItemDisplayContext.GUI, level, entity, seed);
+      resolver.updateForTopItem(resolved, stack, ItemDisplayContext.GUI, level, entity, seed);
       misses++;
       // Cache resolved item layers even for foil / Polydium-baked animated sprites (clocks/compasses/active-use items
       // are already excluded by isCacheable(); foil & sprite animation run later in GuiRenderer, not updateForTopItem).
       if (!resolved.isOversizedInGui()) {
-         ItemStack snap = stack.copyWithCount(1);
-         SHARED_CACHE.put(new Key(hash, seed, hasEntity, includeCustomData, snap), resolved);
+         SHARED_CACHE.put(new Key(hash, seed, hasEntity, root.model, drawn.copyWithCount(1)), resolved);
          recordInstance(stack, inst, item, comps, version, seed, hasEntity, resolved);
       }
       return resolved;
    }
 
-   private static boolean shouldIncludeCustomData(Minecraft mc) {
-      if (CUSTOM_DATA_SCAN_STARTED.compareAndSet(false, true)) {
-         ResourceManager rm = mc.getResourceManager();
-         CompletableFuture.runAsync(() -> {
-            boolean found = false;
-            try {
-               Map<Identifier, Resource> resources = rm.listResources("items", id -> id.getPath().endsWith(".json"));
-               for (Resource res : resources.values()) {
-                  if ("vanilla".equals(res.sourcePackId())) {
-                     continue;
-                  }
-                  try (BufferedReader reader = res.openAsReader()) {
-                     String line;
-                     while ((line = reader.readLine()) != null) {
-                        if (line.contains("\"custom_data\"") || line.contains("\"custom_name\"")) {
-                           found = true;
-                           break;
-                        }
-                     }
-                  }
-                  if (found) {
-                     break;
-                  }
-               }
-            } catch (Throwable t) {
-               Aeterna.LOG.warn("Failed to scan item model definitions for custom_data usage; keeping full component key", t);
-               found = true;
-            }
-            if (found) {
-               customDataAffectsModels = true;
-               customDataNeedsCacheClear = true;
-            }
-         }, Util.backgroundExecutor());
+   private static final Object[] WALK = new Object[ItemModelInputs.MAX_DEPTH];
+   private static @Nullable TrackingItemStackRenderState shadowScratch;
+   private static int shadowLogs;
+
+   private static @Nullable TrackingItemStackRenderState getOrResolveClassified(
+      ItemModelResolver resolver, @Nullable LivingEntity entity, @Nullable Level level, ItemStack stack, int seed
+   ) {
+      ItemRoots.Root root = ItemRoots.of(resolver, stack, ItemDisplayContext.GUI, level, entity, seed);
+      ItemModel model = root.model;
+      if (model == null) {
+         return null;
       }
-      return customDataAffectsModels;
+      byte cls = ItemModelInputs.classOf(model);
+      if (cls == ItemModelInputs.UNCACHEABLE) {
+         GuiWaveStats.inc(GuiWaveStats.ITEM_BYPASS_UNCACHEABLE);
+         return null;
+      }
+      ClientLevel clientLevel = level instanceof ClientLevel cl ? cl : null;
+      int depth = 0;
+      int pathHash = 0;
+      if (cls == ItemModelInputs.PATH) {
+         depth = ItemModelInputs.walk(model, root.drawn(stack), clientLevel, entity, seed, WALK);
+         if (depth < 0) {
+            java.util.Arrays.fill(WALK, null);
+            GuiWaveStats.inc(GuiWaveStats.ITEM_BYPASS_UNCACHEABLE);
+            return null;
+         }
+         if (!ItemModelInputs.stackOnlyLeaf((ItemModel)WALK[depth - 1])) {
+            // the chosen leaf reads more than the stack: resolve from this walk (properties evaluated once), never cached
+            GuiWaveStats.inc(GuiWaveStats.ITEM_BYPASS_UNCACHEABLE);
+            TrackingItemStackRenderState fresh = new TrackingItemStackRenderState();
+            ItemRoots.resolve(resolver, fresh, stack, ItemDisplayContext.GUI, level, entity, seed, root, WALK, depth);
+            java.util.Arrays.fill(WALK, 0, depth, null);
+            misses++;
+            return fresh;
+         }
+         pathHash = ItemModelInputs.pathHash(WALK, depth);
+         GuiWaveStats.inc(GuiWaveStats.ITEM_KEY_DYNAMIC);
+      }
+      try {
+         return lookupClassified(resolver, root, entity, level, stack, seed, depth, pathHash);
+      } finally {
+         if (depth > 0) {
+            java.util.Arrays.fill(WALK, 0, depth, null);
+         }
+      }
    }
 
-   private static boolean isNonVisualComponent(DataComponentType<?> type, boolean includeCustomData) {
+   private static @Nullable TrackingItemStackRenderState lookupClassified(
+      ItemModelResolver resolver, ItemRoots.Root root, @Nullable LivingEntity entity, @Nullable Level level,
+      ItemStack stack, int seed, int depth, int pathHash
+   ) {
+      Item item = stack.getItem();
+      DataComponentMap comps = stack.getComponents();
+      int version = versionOf(comps);
+      boolean hasEntity = entity != null;
+      InstanceEntry inst = INSTANCE_CACHE.get(stack);
+      if (inst != null) {
+         boolean same = version >= 0 ? inst.version == version && inst.item == item && inst.components == comps
+            : inst.snapshot != null && ItemStack.isSameItemSameComponents(stack, inst.snapshot);
+         if (same) {
+            TrackingItemStackRenderState hit = inst.find(seed, hasEntity, WALK, depth);
+            if (hit != null) {
+               hits++;
+               shadow(resolver, entity, level, stack, seed, hit, root.id);
+               return hit;
+            }
+         } else {
+            inst = null;
+         }
+      }
+      if (inst == null && !isProfileReady(stack)) {
+         return null;
+      }
+      // decision inputs are in the path, leaves are stack-only: components a leaf can't read never enter the key
+      ItemStack drawn = root.drawn(stack);
+      int hash = visualHash(drawn);
+      LOOKUP_KEY.set(hash, seed, hasEntity, root.model, drawn, WALK, depth, pathHash);
+      TrackingItemStackRenderState shared = SHARED_CACHE.get(LOOKUP_KEY);
+      LOOKUP_KEY.set(0, 0, false, null, ItemStack.EMPTY);
+      if (shared != null) {
+         hits++;
+         recordInstance(stack, inst, item, comps, version, seed, hasEntity, shared, WALK, depth);
+         shadow(resolver, entity, level, stack, seed, shared, root.id);
+         return shared;
+      }
+      if (depth > 0) {
+         GuiWaveStats.inc(GuiWaveStats.ITEM_DYNAMIC_MISS);
+      }
+      TrackingItemStackRenderState resolved = new TrackingItemStackRenderState();
+      boolean walked = ItemRoots.resolve(resolver, resolved, stack, ItemDisplayContext.GUI, level, entity, seed, root, WALK, depth);
+      misses++;
+      // !walked: vanilla reached another root than the walked one and resolved this itself; drawn, never cached
+      if (walked && !resolved.isOversizedInGui()) {
+         Object[] path = depth > 0 ? java.util.Arrays.copyOf(WALK, depth) : null;
+         SHARED_CACHE.put(new Key(hash, seed, hasEntity, root.model, drawn.copyWithCount(1), path, depth, pathHash), resolved);
+         recordInstance(stack, inst, item, comps, version, seed, hasEntity, resolved, WALK, depth);
+      }
+      return resolved;
+   }
+
+   // debug: evaluates the model's properties a second time (compass / clock wobble advances twice per frame while on)
+   private static void shadow(
+      ItemModelResolver resolver, @Nullable LivingEntity entity, @Nullable Level level, ItemStack stack, int seed,
+      TrackingItemStackRenderState cached, @Nullable Identifier modelId
+   ) {
+      if (!GuiWaveStats.itemCacheShadow) {
+         return;
+      }
+      GuiWaveStats.inc(GuiWaveStats.ITEM_SHADOW_CHECKS);
+      TrackingItemStackRenderState s = shadowScratch;
+      if (s == null) {
+         s = new TrackingItemStackRenderState();
+         shadowScratch = s;
+      }
+      resolver.updateForTopItem(s, stack, ItemDisplayContext.GUI, level, entity, seed);
+      if (!io.github.aeterna.ItemModelMemo.sameResolution(cached, s) || !cached.getModelIdentity().equals(s.getModelIdentity())) {
+         GuiWaveStats.inc(GuiWaveStats.ITEM_SHADOW_MISMATCH);
+         if (shadowLogs++ < 64) {
+            Aeterna.LOG.warn("[GUI][ITEM_CACHE_SHADOW] mismatch model={} item={} count={} seed={} entity={}", modelId, stack.getItem(), stack.getCount(), seed,
+               entity != null);
+         }
+      }
+      s.clear();
+   }
+
+   private static boolean isNonVisualComponent(DataComponentType<?> type) {
       return type == DataComponents.LORE
          || type == DataComponents.TOOLTIP_DISPLAY
          || type == DataComponents.ATTRIBUTE_MODIFIERS
@@ -181,24 +278,30 @@ public final class GuiItemCache {
          || type == DataComponents.REPAIRABLE
          || type == DataComponents.JUKEBOX_PLAYABLE
          || type == DataComponents.TOOLTIP_STYLE
-         || type == DataComponents.VILLAGER_FOOD
-         || (!includeCustomData && (type == DataComponents.CUSTOM_DATA || type == DataComponents.CUSTOM_NAME || type == DataComponents.ITEM_NAME));
+         || type == DataComponents.VILLAGER_FOOD;
    }
 
+   // HUD hotbar key term; with model inputs on, decisionsReadNonVisual (derived at reload) keeps every component
    public static int visualFingerprint(ItemStack stack) {
-      return visualHash(stack, customDataAffectsModels);
+      if (GuiWaveStats.itemModelInputs && ItemModelInputs.decisionsReadNonVisual) {
+         if (stack.getComponents() instanceof ComponentVersionHolder holder) {
+            return 31 * visualPatchHash(stack.getItem(), holder.aeterna$patchMap(), IGNORE_NOTHING) + System.identityHashCode(holder.aeterna$prototypeMap());
+         }
+         return ItemStack.hashItemAndComponents(stack);
+      }
+      return visualHash(stack);
    }
 
-   private static int visualHash(ItemStack stack, boolean includeCustomData) {
+   private static int visualHash(ItemStack stack) {
       if (stack.getComponents() instanceof ComponentVersionHolder holder) {
          DataComponentMap proto = holder.aeterna$prototypeMap();
-         int h = visualPatchHash(stack.getItem(), holder.aeterna$patchMap(), type -> isNonVisualComponent(type, includeCustomData));
+         int h = visualPatchHash(stack.getItem(), holder.aeterna$patchMap(), NON_VISUAL);
          return 31 * h + System.identityHashCode(proto);
       }
       return ItemStack.hashItemAndComponents(stack);
    }
 
-   private static boolean sameVisualItem(ItemStack a, ItemStack b, boolean includeCustomData) {
+   private static boolean sameVisualItem(ItemStack a, ItemStack b) {
       if (a.getItem() != b.getItem()) {
          return false;
       }
@@ -206,7 +309,7 @@ public final class GuiItemCache {
          if (ha.aeterna$prototypeMap() != hb.aeterna$prototypeMap()) {
             return ItemStack.isSameItemSameComponents(a, b);
          }
-         return sameVisualPatch(ha.aeterna$patchMap(), hb.aeterna$patchMap(), type -> isNonVisualComponent(type, includeCustomData));
+         return sameVisualPatch(ha.aeterna$patchMap(), hb.aeterna$patchMap(), NON_VISUAL);
       }
       return ItemStack.isSameItemSameComponents(a, b);
    }
@@ -271,13 +374,29 @@ public final class GuiItemCache {
       boolean hasEntity,
       TrackingItemStackRenderState state
    ) {
+      recordInstance(stack, existing, item, comps, version, seed, hasEntity, state, null, 0);
+   }
+
+   private static void recordInstance(
+      ItemStack stack,
+      @Nullable InstanceEntry existing,
+      Item item,
+      DataComponentMap comps,
+      int version,
+      int seed,
+      boolean hasEntity,
+      TrackingItemStackRenderState state,
+      Object @Nullable [] path,
+      int depth
+   ) {
+      Object[] own = depth > 0 && path != null ? java.util.Arrays.copyOf(path, depth) : null;
       if (existing != null) {
-         existing.store(seed, hasEntity, state);
+         existing.store(seed, hasEntity, state, own, depth);
          return;
       }
       ItemStack snap = version < 0 ? stack.copyWithCount(1) : null;
       InstanceEntry entry = new InstanceEntry(item, comps, version, snap);
-      entry.store(seed, hasEntity, state);
+      entry.store(seed, hasEntity, state, own, depth);
       INSTANCE_CACHE.put(stack, entry);
    }
 
@@ -301,12 +420,13 @@ public final class GuiItemCache {
       return item != Items.CLOCK && item != Items.COMPASS && item != Items.RECOVERY_COMPASS;
    }
 
-   private static boolean isProfileReady(ItemStack stack, Minecraft mc) {
-      ResolvableProfile profile = stack.get(DataComponents.PROFILE);
-      return profile == null || mc.playerSkinRenderCache().lookup(profile).isDone();
+   private static boolean isProfileReady(ItemStack stack) {
+      ResolvableProfile profile = com.engineerclient.render.PackDisabler.profile(stack, stack.get(DataComponents.PROFILE));
+      return profile == null || Minecraft.getInstance().playerSkinRenderCache().lookup(profile).isDone();
    }
 
-   // 2 slots: hotbar (entity=player, seed=slot) + mod HUD (entity=null, seed=0) both hit O(1), no SHARED_CACHE ping-pong
+   // 2 slots: hotbar (entity=player, seed=slot) + mod HUD (entity=null, seed=0) both hit O(1), no SHARED_CACHE ping-pong.
+   // Each slot also holds the decision path it was resolved for (depth 0 = none).
    public static final class InstanceEntry {
       final Item item;
       final DataComponentMap components;
@@ -315,9 +435,13 @@ public final class GuiItemCache {
       int seed0;
       boolean hasEntity0;
       @Nullable TrackingItemStackRenderState state0;
+      Object @Nullable [] path0;
+      int depth0;
       int seed1;
       boolean hasEntity1;
       @Nullable TrackingItemStackRenderState state1;
+      Object @Nullable [] path1;
+      int depth1;
       boolean nextSlot;
 
       public InstanceEntry(Item item, DataComponentMap components, int version, @Nullable ItemStack snapshot) {
@@ -328,68 +452,116 @@ public final class GuiItemCache {
       }
 
       public @Nullable TrackingItemStackRenderState find(int seed, boolean hasEntity) {
-         if (this.state0 != null && this.seed0 == seed && this.hasEntity0 == hasEntity) {
+         return this.find(seed, hasEntity, null, 0);
+      }
+
+      public @Nullable TrackingItemStackRenderState find(int seed, boolean hasEntity, Object @Nullable [] path, int depth) {
+         if (this.state0 != null && this.seed0 == seed && this.hasEntity0 == hasEntity && samePath(this.path0, this.depth0, path, depth)) {
             return this.state0;
          }
-         if (this.state1 != null && this.seed1 == seed && this.hasEntity1 == hasEntity) {
+         if (this.state1 != null && this.seed1 == seed && this.hasEntity1 == hasEntity && samePath(this.path1, this.depth1, path, depth)) {
             return this.state1;
          }
          return null;
       }
 
       public void store(int seed, boolean hasEntity, TrackingItemStackRenderState state) {
+         this.store(seed, hasEntity, state, null, 0);
+      }
+
+      public void store(int seed, boolean hasEntity, TrackingItemStackRenderState state, Object @Nullable [] path, int depth) {
          if (this.state0 == null || (this.seed0 == seed && this.hasEntity0 == hasEntity)) {
-            this.seed0 = seed;
-            this.hasEntity0 = hasEntity;
-            this.state0 = state;
+            this.set0(seed, hasEntity, state, path, depth);
             return;
          }
          if (this.state1 == null || (this.seed1 == seed && this.hasEntity1 == hasEntity)) {
-            this.seed1 = seed;
-            this.hasEntity1 = hasEntity;
-            this.state1 = state;
+            this.set1(seed, hasEntity, state, path, depth);
             return;
          }
          if (!this.nextSlot) {
-            this.seed0 = seed;
-            this.hasEntity0 = hasEntity;
-            this.state0 = state;
+            this.set0(seed, hasEntity, state, path, depth);
          } else {
-            this.seed1 = seed;
-            this.hasEntity1 = hasEntity;
-            this.state1 = state;
+            this.set1(seed, hasEntity, state, path, depth);
          }
          this.nextSlot = !this.nextSlot;
       }
+
+      private void set0(int seed, boolean hasEntity, TrackingItemStackRenderState state, Object @Nullable [] path, int depth) {
+         this.seed0 = seed;
+         this.hasEntity0 = hasEntity;
+         this.state0 = state;
+         this.path0 = path;
+         this.depth0 = depth;
+      }
+
+      private void set1(int seed, boolean hasEntity, TrackingItemStackRenderState state, Object @Nullable [] path, int depth) {
+         this.seed1 = seed;
+         this.hasEntity1 = hasEntity;
+         this.state1 = state;
+         this.path1 = path;
+         this.depth1 = depth;
+      }
+   }
+
+   // decision paths compare by node identity; depth 0 = no decision node on either side
+   static boolean samePath(Object @Nullable [] a, int depthA, Object @Nullable [] b, int depthB) {
+      if (depthA != depthB) {
+         return false;
+      }
+      if (depthA == 0) {
+         return true;
+      }
+      if (a == null || b == null) {
+         return false;
+      }
+      for (int i = 0; i < depthA; i++) {
+         if (a[i] != b[i]) {
+            return false;
+         }
+      }
+      return true;
    }
 
    private static final class Key {
       int hash;
       int seed;
       boolean hasEntity;
-      boolean includeCustomData;
+      // the root vanilla resolves with (ItemRoots): equal visual components may still be drawn from different roots
+      @Nullable ItemModel root;
       ItemStack stack;
+      Object @Nullable [] path;
+      int depth;
+      int pathHash;
 
-      Key(int hash, int seed, boolean hasEntity, boolean includeCustomData, ItemStack stack) {
-         this.hash = hash;
-         this.seed = seed;
-         this.hasEntity = hasEntity;
-         this.includeCustomData = includeCustomData;
-         this.stack = stack;
+      Key(int hash, int seed, boolean hasEntity, @Nullable ItemModel root, ItemStack stack) {
+         this(hash, seed, hasEntity, root, stack, null, 0, 0);
       }
 
-      void set(int hash, int seed, boolean hasEntity, boolean includeCustomData, ItemStack stack) {
+      Key(int hash, int seed, boolean hasEntity, @Nullable ItemModel root, ItemStack stack, Object @Nullable [] path, int depth, int pathHash) {
+         this.set(hash, seed, hasEntity, root, stack, path, depth, pathHash);
+      }
+
+      void set(int hash, int seed, boolean hasEntity, @Nullable ItemModel root, ItemStack stack) {
+         this.set(hash, seed, hasEntity, root, stack, null, 0, 0);
+      }
+
+      void set(int hash, int seed, boolean hasEntity, @Nullable ItemModel root, ItemStack stack, Object @Nullable [] path, int depth, int pathHash) {
          this.hash = hash;
          this.seed = seed;
          this.hasEntity = hasEntity;
-         this.includeCustomData = includeCustomData;
+         this.root = root;
          this.stack = stack;
+         this.path = path;
+         this.depth = depth;
+         this.pathHash = pathHash;
       }
 
       @Override
       public int hashCode() {
          int h = 31 * this.hash + this.seed;
-         return 31 * h + (this.hasEntity ? 1 : 0);
+         h = 31 * h + (this.hasEntity ? 1 : 0);
+         h = 31 * h + System.identityHashCode(this.root);
+         return this.depth == 0 ? h : 31 * h + this.pathHash;
       }
 
       @Override
@@ -398,8 +570,10 @@ public final class GuiItemCache {
             && this.hash == o.hash
             && this.seed == o.seed
             && this.hasEntity == o.hasEntity
-            && this.includeCustomData == o.includeCustomData
-            && sameVisualItem(this.stack, o.stack, this.includeCustomData);
+            && this.root == o.root
+            && this.pathHash == o.pathHash
+            && samePath(this.path, this.depth, o.path, o.depth)
+            && sameVisualItem(this.stack, o.stack);
       }
    }
 }

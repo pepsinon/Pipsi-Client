@@ -64,6 +64,9 @@ object ConfigMigration {
 
 
 
+    // old Mob Smoothness enum names / labels that now mean Server Rate (pinned by ConfigMigrationTest)
+    val MOB_SMOOTHNESS_FASTER = setOf("BALANCED", "LOWEST", "Balanced", "Snappy")
+
     private val VALUE_RENAMES = mapOf("ODIN" to "DEFAULT", "NOAM" to "CLASSIC", "DEVONIAN" to "CHROMA")
     private val RENAMED_VALUE_KEYS = mapOf("Sorting" to "DEFAULT", "Room Prediction" to "BASIC", "Overlay Style" to "CLASSIC", "Scheme" to null)
 
@@ -410,8 +413,9 @@ object ConfigMigration {
             if (module(modules, "Render Engine") != null) return@let
             mod.addProperty("name", "Render Engine")
             val s = settings(mod)
+            // "Monitor-Hz Animations" (RefreshRatePacer) no longer exists: dropped, not renamed into an orphan key
+            s.remove("Monitor-Hz Animations")
             val renames = listOf(
-                "Monitor-Hz Animations" to "Monitor-Hz Mobs",
                 "Retained HUD Cache" to "HUD Caching",
                 "Vanilla Inverted Crosshair" to "Inverted Crosshair",
                 "Nametags Behind Walls" to "Wall Nametags",
@@ -431,6 +435,16 @@ object ConfigMigration {
         }
 
 
+
+        // Render Engine Mob Smoothness: Balanced (2 ticks for every mob) / Snappy (1 tick, stop-go between packets) -> Server Rate
+        // (each mob type's measured packet gap, never shorter). Runs whenever an old value is present.
+        module(modules, "Render Engine")?.let(::settings)?.let { s ->
+            val v = s["Mob Smoothness"]?.takeIf { it.isJsonPrimitive }?.asString ?: return@let
+            if (v in MOB_SMOOTHNESS_FASTER) {
+                s.addProperty("Mob Smoothness", "SERVER_RATE")
+                changed = true
+            }
+        }
 
         // Timers' Necron Drop -> Necron DPS; HUD keeps position, on/off.
 
@@ -874,6 +888,48 @@ object ConfigMigration {
                 val s = settings(old)
                 s.remove("Spirit Bear")?.let { s.add("Bear Timer", it) }
                 s.remove("Highlight Spirit Bow"); s.remove("Spirit Bow Color")
+                write(coreFile, core)
+            }
+        }
+
+        // M4 -> its own panel, one module per feature; HUD ids "M4/<hud>" move with them.
+        if (Files.exists(coreFile)) {
+            val core = JsonParser.parseString(Files.readString(coreFile)).asJsonArray
+            val old = module(core, "M4")
+            if (old != null && module(core, "Bear Timer") == null) {
+                val on = old.get("enabled")?.takeIf { it.isJsonPrimitive }?.asBoolean ?: false
+                val s = settings(old)
+                val split = linkedMapOf(
+                    "Bear Timer" to listOf("Bear Timer", "Show Alive"),
+                    "M4 Waypoints" to listOf("Waypoint Style", "Bear Spot", "Bear Spot Only On Mage", "Bow Spot", "Bow Spot Only On Tank", "Leaf", "Decoy Spot", "Cave Spot", "Spawn Spots"),
+                    "M4 Highlight" to listOf("Highlight Style", "Highlight Thorn", "Thorn Color", "Highlight Spirit Bear", "Spirit Bear Color", "Highlight Animals", "Hold Color", "Hold Color Value", "One Tap Color", "One Tap Color Value", "Hide Highlighted Mobs"),
+                    "Stun Timer" to listOf("Stun Timer", "Stun Helper", "Only On Healer"),
+                    "Rabbits" to listOf("Rabbit Countdown", "Hutches"),
+                    "M4 Titles" to listOf("Hide Default Titles", "Kill Title", "Last Kills Title", "Last Kills At", "Stop Title", "Miss Title", "Title Time"),
+                    "Mob Counter" to listOf("Mob Counter", "Overkill Counter"),
+                    "Block Overkill" to listOf("Block Melee", "Block Wither Impact"),
+                )
+                val hudOwner = mapOf("Bear Timer" to "Bear Timer", "Stun Timer" to "Stun Timer", "Rabbit Countdown" to "Rabbits", "Mob Counter" to "Mob Counter", "Overkill Counter" to "Mob Counter")
+                for ((name, keys) in split) {
+                    val moved = JsonObject()
+                    for (k in keys) s.get(k)?.let { moved.add(k, it) }
+                    core.add(JsonObject().apply { addProperty("name", name); addProperty("enabled", on); add("settings", moved) })
+                }
+                fun flag(key: String) = s.get(key)?.takeIf { it.isJsonPrimitive }?.asBoolean ?: false
+                for ((name, key) in listOf("Hide Crowd" to "Hide Crowd", "Hide Spirit Tags" to "Hide Animal Name Tags"))
+                    core.add(JsonObject().apply { addProperty("name", name); addProperty("enabled", on && flag(key)); add("settings", JsonObject()) })
+                core.remove(old)
+                fun relink(e: com.google.gson.JsonElement) {
+                    if (e.isJsonArray) e.asJsonArray.forEach(::relink)
+                    if (!e.isJsonObject) return
+                    val o = e.asJsonObject
+                    o.get("link")?.takeIf { it.isJsonPrimitive }?.asString?.let { l ->
+                        val hud = l.removePrefix("M4/")
+                        if (l.startsWith("M4/")) hudOwner[hud]?.let { o.addProperty("link", "$it/$hud") }
+                    }
+                    for ((_, v) in o.entrySet()) relink(v)
+                }
+                relink(core)
                 write(coreFile, core)
             }
         }
@@ -1864,7 +1920,7 @@ object ConfigMigration {
             changed = true
         }
 
-        // Wither Dragons / Storm Last Breath: Terminator vs Last Breath settings named apart
+        // Wither Dragons / Storm Last Breath: Terminator vs Last Breath settings named apart; Party Arrow Hits -> Dragon Damage Leaderboard (2026-12-09)
         if (Files.exists(coreFile)) {
             val core = JsonParser.parseString(Files.readString(coreFile)).asJsonArray
             var moved = false
@@ -1873,9 +1929,23 @@ object ConfigMigration {
                 for ((o, n) in pairs) s.remove(o)?.let { if (!s.has(n)) s.add(n, it); moved = true }
             }
             renameIn("Wither Dragons", listOf("Aim Target" to "Terminator Aim Target", "Target Color" to "Terminator Aim Color", "Arrow Hits" to "My Arrow Hits",
-                "Release Ding" to "Last Breath Ding", "Aim Marker" to "Last Breath Aim Marker", "Marker Color" to "Last Breath Marker Color", "Last Breath HUD" to "Last Breath Status"))
+                "Release Ding" to "Last Breath Ding", "Aim Marker" to "Last Breath Aim Marker", "Marker Color" to "Last Breath Marker Color", "Last Breath HUD" to "Last Breath Status",
+                "Party Arrow Hits" to "Dragon Damage Leaderboard"))
             renameIn("Storm Last Breath", listOf("Release Ding" to "Purple Release Ding", "Aim Marker" to "Purple Aim Marker", "Marker Color" to "Purple Marker Color"))
             if (moved) write(coreFile, core)
+        }
+
+        // "Wall Nametags" defaulted to Hide, saved as INSTANT (now HIDE). ADM saves every value, so a saved INSTANT can't be told
+        // from a choice: everyone on it moves to Vanilla once. INSTANT is never written again.
+        module(modules, "Render Engine")?.let { settings(it) }?.let { s ->
+            if (s["Wall Nametags"]?.takeIf { it.isJsonPrimitive }?.asString == "INSTANT") {
+                s.addProperty("Wall Nametags", "DEFAULT")
+                changed = true
+            }
+        }
+        // "Behind-Wall Mobs" (on by default) became the opt-in "Behind-Wall Mob Rays".
+        module(modules, "Entity Culling")?.let { settings(it) }?.let { s ->
+            if (s.remove("Behind-Wall Mobs") != null) changed = true
         }
 
         if (renameValues(modules)) changed = true

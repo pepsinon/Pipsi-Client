@@ -28,8 +28,10 @@ import org.slf4j.LoggerFactory
 
 object EngineerClient : ClientModInitializer {
 
-    val logger: Logger = LoggerFactory.getLogger("engineerclient")
+    val logger: Logger = LoggerFactory.getLogger("pepsi")
     val mc: Minecraft get() = Minecraft.getInstance()
+    // the Devgineer jar: debug checks (shadows, drift checks) default on there only
+    val devgineer: Boolean by lazy { runCatching { Class.forName("com.devgineerclient.DevgineerClient", false, EngineerClient::class.java.classLoader) }.isSuccess }
 
     private var tickCounter = 0
     @Volatile private var packsWarmed = false
@@ -90,6 +92,13 @@ object EngineerClient : ClientModInitializer {
             RandomStuff, com.engineerclient.misc.CommandAliases, com.engineerclient.dungeon.Refill,
             com.engineerclient.misc.BlockInstaclear,
             com.engineerclient.performance.AeternaModule,
+            com.engineerclient.performance.TickEngine,
+            com.engineerclient.performance.HookEngine,
+            com.engineerclient.performance.ChunkBuildEngine,
+            com.engineerclient.render.overlay.WorldOverlays,
+            com.engineerclient.render.terrain.TerrainDraw,
+            com.engineerclient.performance.ItemNameTagEngine,
+            com.engineerclient.performance.EntityEngine,
             com.engineerclient.culling.ChunkCulling,
             com.engineerclient.culling.EntityCulling,
             com.engineerclient.culling.ParticleCulling,
@@ -107,6 +116,8 @@ object EngineerClient : ClientModInitializer {
             com.engineerclient.visual.Performance,
             com.engineerclient.render.Visibility,
             com.engineerclient.render.ScrollableTooltip,
+            com.engineerclient.render.PackDisabler,
+            com.engineerclient.render.CustomTextures,
             com.engineerclient.render.BlockOverlay,
             com.engineerclient.dungeon.Dungeonbreaker,
             com.engineerclient.dungeon.DungeonQueue,
@@ -120,7 +131,7 @@ object EngineerClient : ClientModInitializer {
         val firstRun = EcConfig.load()
         net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.JOIN.register { _, _, _ -> EcConfig.migrateRoleBindings(); ModTakeover.announce(); warmDungeonAssets() }
 
-        // ADM addon path: own ClickGUI panel "Engineer Client", config config/core/addons/engineerclient.json
+        // ADM addon path: own ClickGUI panel "Pepsi Client", config config/core/addons/pepsi.json
         ModuleManager.registerModules(ModuleConfig("pepsi.json"), *MODULES.toTypedArray())
         safely("subscribe enabled") { subscribeEnabled(MODULES) }
         safely("lossless logger") { com.engineerclient.adr.LosslessBridge.init() }
@@ -141,6 +152,12 @@ object EngineerClient : ClientModInitializer {
         safely("core link") { com.engineerclient.party.OdinLink.install() }
         safely("splits look") { SplitsLook.install() }
         safely("sub splits tracking") { com.engineerclient.splits.DungeonSplits.install() }
+        // SlotPlan providers that replaced per-slot draw hooks; registration order = old draw order (PF fill, rarity, junk, then over-item)
+        safely("slot plan providers") {
+            com.engineerclient.gui.SlotPlan.register(com.adm.features.impl.dungeon.BetterPartyFinder.slotPlanProvider)
+            com.engineerclient.gui.SlotPlan.register(com.engineerclient.render.Visibility.slotPlanProvider)
+            com.engineerclient.gui.SlotPlan.register(com.engineerclient.skyblock.PingMenus.slotPlanProvider)
+        }
         safely("f7 boss") { com.engineerclient.dungeon.F7Boss.init() }
         safely("term info") { com.engineerclient.practice.TermInfo.init() }
         safely("hud phases") { com.engineerclient.hud.HudPhases.install() }
@@ -156,6 +173,10 @@ object EngineerClient : ClientModInitializer {
         safely("team tp maze") { com.engineerclient.tpmaze.TeamTpMaze.install() }
         safely("water board") { com.engineerclient.waterboard.WaterBoardSolver.install() }
         safely("tic tac toe") { com.engineerclient.dungeon.TicTacToeSolver.install() }
+        // before the first resource reload: overlay pipelines must be registered to be precompiled
+        safely("world overlays") { com.engineerclient.render.overlay.WorldOverlays.install() }
+        safely("item name tag engine") { com.engineerclient.performance.ItemNameTagEngine.install() }
+        safely("entity engine") { com.engineerclient.performance.EntityEngine.install() }
         safely("freeze report") { com.engineerclient.misc.FreezeReport.install() }
         safely("health mana") { com.engineerclient.misc.HealthMana.install() }
         safely("lcm melee warning") { com.engineerclient.misc.LcmMeleeWarning.install() }
@@ -298,7 +319,7 @@ object EngineerClient : ClientModInitializer {
         return if (FLOOR.matches(rest)) rest.lowercase() else "pepsi $rest".trim()
     }
 
-    // extra lines stamped under /pepsi log mark; other files add
+    // extra lines stamped under /adm log mark; other files add
     val markLines = mutableListOf<() -> List<String>>()
 
     private fun mark(note: String) {

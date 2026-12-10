@@ -45,13 +45,19 @@ object DevSsRoundCountdown {
     @Volatile private var clickAt = 0L
     @Volatile private var button: BlockPos? = null
     private var buttonsGone = false
+    // last drawn text and anchor (recomputed only when they change)
+    private var shownTicks = Long.MIN_VALUE
+    private var shownSeconds = false
+    private var shown = ""
+    private var shownLamp: BlockPos? = null
+    private var anchor = Vec3.ZERO
 
     fun install() {
         on<LevelEvent.Load> { reset() }
         on<TickEvent.Server> { serverTick() }
         onReceive<ClientboundBlockUpdatePacket> { block(pos, blockState) }
         onReceive<ClientboundSectionBlocksUpdatePacket> { runUpdates { pos, state -> block(pos, state) } }
-        on<RenderExtractEvent> {
+        on<RenderExtractEvent>(gate = com.adm.events.core.GateState.F7_P3) { // gate: returns at once unless getF7Phase() == P3
             if (DungeonUtils.getF7Phase() != M7Phases.P3) return@on
             if (!Devices.ssRoundCountdownOn) return@on
             val at = shownAt
@@ -59,13 +65,18 @@ object DevSsRoundCountdown {
             val left = at - System.nanoTime()
             val lamp = DevSimonSays.clickInOrder.firstOrNull() ?: button ?: return@on
             if (left < -GO_NS || (left <= 0 && DevSimonSays.clickNeeded > 0)) return@on
-            val ticks = (left + TICK_NS - 1) / TICK_NS
-            val text = when {
-                left <= 0 -> "§a§lGO!"
-                Devices.ssCountdownSeconds -> "§b" + String.format(Locale.ROOT, "%.2f", ticks * 0.05)
-                else -> "§b$ticks"
+            val ticks = if (left <= 0) -1L else (left + TICK_NS - 1) / TICK_NS
+            val seconds = Devices.ssCountdownSeconds
+            if (ticks != shownTicks || seconds != shownSeconds) {
+                shownTicks = ticks; shownSeconds = seconds
+                shown = when {
+                    ticks < 0 -> "§a§lGO!"
+                    seconds -> "§b" + String.format(Locale.ROOT, "%.2f", ticks * 0.05)
+                    else -> "§b$ticks"
+                }
             }
-            drawText(text, Vec3(lamp.x - 0.4, lamp.y + 0.75, lamp.z + 0.5), 0.8f, false)
+            if (lamp != shownLamp) { shownLamp = lamp; anchor = Vec3(lamp.x - 0.4, lamp.y + 0.75, lamp.z + 0.5) }
+            drawText(shown, anchor, 0.8f, false)
         }
         // gate rechecked only on boss entry/setting change -> can't gate on P3 itself
         EarlyClick.add(early)

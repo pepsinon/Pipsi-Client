@@ -7,13 +7,15 @@ import com.adm.clickgui.settings.impl.DropdownSetting
 import com.adm.clickgui.settings.impl.NumberSetting
 import com.adm.events.*
 import com.adm.events.core.EventBus
+import com.adm.events.core.ChatKeys
+import com.adm.events.core.GateState
 import com.adm.events.core.SubscribeWhile
 import com.adm.events.core.on
 import com.adm.features.Module
 import com.adm.utils.*
 import com.adm.utils.render.BoxBatch
-import com.adm.utils.render.drawBoxes
-import com.adm.utils.render.drawLine
+import com.engineerclient.render.overlay.BoxBatchKeys
+import com.engineerclient.render.overlay.OverlayKeys
 import com.adm.utils.render.drawText
 import com.adm.utils.render.textDim
 import com.adm.features.impl.dungeon.map.tile.RoomType
@@ -113,6 +115,12 @@ object BloodCamp : Module(
     @Volatile private var serverMs = 0L
     @Volatile private var moveTicks = 0
     private val boxes = BoxBatch()
+    // predicted spawn boxes move every frame (blend + lead): instanced (World Overlays)
+    private val dynamic = com.engineerclient.render.overlay.OverlayDynamic(com.engineerclient.render.overlay.OverlayOwner.BLOOD_CAMP, "predictions")
+    // spawn -> landing lines: content-keyed retained layer; they move while a landing blends / a stand slides (volatile streak -> per-frame
+    // path) and hold still once it settles (GPU, no rebuild)
+    private val lines = BoxBatch()
+    private val lineLayer = com.engineerclient.render.overlay.OverlayLayer(com.engineerclient.render.overlay.OverlayOwner.BLOOD_CAMP, "lines")
 
     private var lastBarName: Component? = null
     private var lastBarIsWatcher = false
@@ -157,6 +165,11 @@ object BloodCamp : Module(
     }
 
     private var clickPos: Vec3 = Vec3.ZERO
+    private var spawnsVersion = 0
+    private var lastAssistKey = 0L
+    private var assistBuilt = false
+    private var lastClickMs = Long.MIN_VALUE
+    private var lastClickDue = 0
 
     private fun clickPosAt(x: Double, y: Double, z: Double): Vec3 {
         val p = clickPos
@@ -169,7 +182,7 @@ object BloodCamp : Module(
     // on bus only while Watcher known; else every entity move returns immediately
     private object Spawns {
         init {
-            on<EntityEvent.Move> {
+            on<EntityEvent.Move>(gate = GateState.CLEAR) {
                 val boss = watcher ?: return@on
                 val stand = entity as? ArmorStand ?: return@on
                 if (newPos == Vec3.ZERO || newPos == stand.position() || !DungeonUtils.inClear) return@on
@@ -180,6 +193,7 @@ object BloodCamp : Module(
                 val now = serverMs
                 val known = spawns[stand]
                 val spawn = known ?: newSpawn(stand.position(), newPos, now).also { spawns[stand] = it }
+                spawnsVersion++
                 val dx = newPos.x - spawn.last.x
                 val dy = newPos.y - spawn.last.y
                 val dz = newPos.z - spawn.last.z
@@ -213,7 +227,8 @@ object BloodCamp : Module(
     }
 
     init {
-        on<MessageEvent.Chat> {
+        // gate CLEAR on handlers that return at once unless inClear (render: clickMs is only read by the HUD, itself inClear-only)
+        on<MessageEvent.Chat>(gate = GateState.CLEAR, chat = ChatKeys.prefix(WATCHER)) {
             if (!message.startsWith(WATCHER) || !DungeonUtils.inClear) return@on
             if (message in openLines) {
                 moveTicks = MOVE_TICKS
@@ -222,14 +237,14 @@ object BloodCamp : Module(
             } else if (message == SECOND_WAVE_LINE) firstWave = false
         }
 
-        on<EntityEvent.SetItemSlot> {
+        on<EntityEvent.SetItemSlot>(gate = GateState.CLEAR) {
             if (watcher != null || slot != EquipmentSlot.HEAD || !bloodAssist || stack.isEmpty || !DungeonUtils.inClear) return@on
             if (stack.texture in watcherHeads) watcher = entity as? Zombie
             if (watcher != null) EventBus.subscribe(Spawns)
         }
 
         on<EntityEvent.Remove> {
-            if (spawns.isNotEmpty() && entity is ArmorStand) spawns.remove(entity)
+            if (spawns.isNotEmpty() && entity is ArmorStand && spawns.remove(entity) != null) spawnsVersion++
             val boss = watcher ?: return@on
             if (entity.id == boss.id) {
                 watcher = null
@@ -250,6 +265,7 @@ object BloodCamp : Module(
             watcher = null
             EventBus.unsubscribe(Spawns)
             spawns.clear()
+            spawnsVersion++
             serverMs = 0
             firstWave = true
             moveTicks = 0
@@ -262,7 +278,7 @@ object BloodCamp : Module(
     // listeners only while their setting is on
     private object BarHide {
         init {
-            on<RenderBossBarEvent> {
+            on<RenderBossBarEvent>(gate = GateState.CLEAR) {
                 if (!DungeonUtils.inClear) return@on
                 if (isWatcherBar(bossBar.name) && DungeonUtils.currentRoom?.type != RoomType.BLOOD) cancel()
             }
@@ -270,11 +286,24 @@ object BloodCamp : Module(
         }
     }
 
+    // render gate CLEAR: clickMs is only read by the HUD, itself inClear-only
     private object Assist {
         init {
-            on<RenderExtractEvent> { assistFrame() }
+            on<RenderExtractEvent>(gate = GateState.CLEAR) { assistFrame() }
             SubscribeWhile.add(this, { clickMs = Long.MIN_VALUE }) { enabled && bloodAssist }
         }
+    }
+
+    // every input of assistFrame's output: they change on ticks and packets, so most frames reuse the last result
+    private fun assistKey(size: Double, lead: Float, hitAt: Int, now: Long, ping: Int): Long {
+        var k = BoxBatchKeys.mix(spawnsVersion.toLong(), now)
+        k = BoxBatchKeys.mix(k, size); k = BoxBatchKeys.mix(k, lead); k = BoxBatchKeys.mix(k, hitAt); k = BoxBatchKeys.mix(k, ping)
+        k = BoxBatchKeys.mix(k, OverlayKeys.pack(tick, offset)); k = BoxBatchKeys.mix(k, drawLine)
+        k = BoxBatchKeys.mix(k, OverlayKeys.pack(mboxColor.rgba, pboxColor.rgba)); k = BoxBatchKeys.mix(k, fboxColor.rgba)
+        for (stand in spawns.keys) {
+            k = BoxBatchKeys.mix(k, stand.isAlive); k = BoxBatchKeys.mix(k, stand.x); k = BoxBatchKeys.mix(k, stand.y); k = BoxBatchKeys.mix(k, stand.z)
+        }
+        return k
     }
 
     private fun RenderExtractEvent.assistFrame() {
@@ -286,12 +315,27 @@ object BloodCamp : Module(
         val hitAt = if (hitSound && soundForMe()) ServerUtils.averagePing + hitLead else Int.MIN_VALUE
         val now = serverMs
         val ping = ServerUtils.averagePing
+        val key = assistKey(size, lead, hitAt, now, ping)
+        if (key == lastAssistKey && assistBuilt) {
+            dynamic.draw(this, boxes)
+            lineLayer.drawContent(this) { it.addAll(lines) }
+            if (lastClickMs == Long.MIN_VALUE) return
+            clickMs = lastClickMs
+            clickDue = lastClickDue
+            if (clickCountdown) drawText(clickText(ticksLeft(clickMs).toDouble()), clickPos, 1.2f, true)
+            return
+        }
+        lastAssistKey = key
+        assistBuilt = true
+        lastClickMs = Long.MIN_VALUE
         var nextUntil = Long.MAX_VALUE
         var nextX = 0.0
         var nextY = 0.0
         var nextZ = 0.0
         var due = 0
         boxes.clear()
+        lines.clear()
+        val lineRgba = Colors.MINECRAFT_RED.rgba
         for ((stand, spawn) in spawns) {
             if (!stand.isAlive) continue
             val blend = min(now - spawn.landingMs, 100) / 100f
@@ -312,8 +356,8 @@ object BloodCamp : Module(
                 boxes.outline(landBox, pboxColor, depth = true)
             } else boxes.outline(landBox, fboxColor, depth = true)
 
-            val label = Vec3(landX, landY + 2.0, landZ)
-            if (drawLine) drawLine(listOf(spawn.at.add(0.0, 2.0, 0.0), label), Colors.MINECRAFT_RED, depth = true)
+            // = drawLine(listOf(spawn.at + 2y, label), red, depth): one segment, thickness 3
+            if (drawLine) lines.segment(spawn.at.x, spawn.at.y + 2.0, spawn.at.z, landX, landY + 2.0, landZ, lineRgba, lineRgba, 3f, true)
             if (untilSpawn > 0) {
                 if (untilSpawn - ping <= 1000) due++
                 if (untilSpawn < nextUntil) {
@@ -322,11 +366,15 @@ object BloodCamp : Module(
                 }
             }
         }
-        drawBoxes(boxes)
+        dynamic.draw(this, boxes)
+        lineLayer.drawContent(this) { it.addAll(lines) }
         if (nextUntil == Long.MAX_VALUE) return
         clickMs = nextUntil - ping
         clickDue = due
-        if (clickCountdown) drawText(clickText(ticksLeft(clickMs).toDouble()), clickPosAt(nextX, nextY + 2.0, nextZ), 1.2f, true)
+        lastClickMs = clickMs
+        lastClickDue = due
+        clickPosAt(nextX, nextY + 2.0, nextZ)
+        if (clickCountdown) drawText(clickText(ticksLeft(clickMs).toDouble()), clickPos, 1.2f, true)
     }
 
     override fun onEnable() {

@@ -15,9 +15,7 @@
     "EtherSoundMixin",
     "ArmorFoilMixin",
     "HideArmorMixin",
-    "HideBotsSimMixin",
     "EarlyClickMixin",
-    "EarlyPickupMixin",
     "EarlyPickupTakeMixin",
     "OwnArrowsHideMixin",
     "ArrowInGroundInvoker",
@@ -60,6 +58,11 @@
     "GuiRenderStateBlurMixin",
     "GuiItemNameMixin",
     "ItemFoilMixin",
+    "ItemModelMixin",
+    "ModelManagerMixin",
+    "PlayerHeadMixin",
+    "TooltipStyleMixin",
+    "TextShaderMixin",
     "LivingEntityAccessor",
     "LocalPlayerDropMixin",
     "MinecraftAccessor",
@@ -72,7 +75,6 @@
     "SimMoveGuardMixin",
     "SimActorMixin",
     "ScoreboardSidebarMixin",
-    "ScoreboardDirtyMixin",
     "HudSidebarInvoker",
     "HudItemNameAccessor",
     "HudTitleAccessor",
@@ -173,7 +175,9 @@
     "QuadParticleGroupMixin",
     "LosslessConnectionMixin",
     "LosslessPacketProcessorMixin",
-    "LosslessMouseHandlerMixin"
+    "LosslessMouseHandlerMixin",
+    "CullFrameClockMixin",
+    "ParticleRoomMixin"
   ],
   "injectors": {
     "defaultRequire": 1

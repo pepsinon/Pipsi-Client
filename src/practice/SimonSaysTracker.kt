@@ -55,7 +55,7 @@ object SimonSaysTracker {
             // 1t behind: that tick's lamp pkts may still be in flight to this thread
             EngineerClient.safely("ss solver tick") { solver.serverTick(tick - 1); sync() }
         }
-        on<BlockUpdateEvent> {
+        on<BlockUpdateEvent>(gate = com.adm.events.core.GateState.F7) {
             if (!active() || SimonSaysPractice.practicing || DungeonUtils.getF7Phase() != M7Phases.P3) return@on
             if (pos.x != 110 || pos.y !in 120..123 || pos.z !in 92..95) return@on
             EngineerClient.safely("ss solver") {
@@ -87,8 +87,7 @@ object SimonSaysTracker {
 
     // read by boxes, Block Wrong Clicks, announcements
     private fun sync() {
-        DevSimonSays.clickInOrder.clear(); DevSimonSays.clickInOrder.addAll(solver.answer)
-        DevSimonSays.clickNeeded = solver.next
+        DevSimonSays.set(solver.answer, solver.next)
     }
 
     private fun lampPacket(packet: Packet<*>) {

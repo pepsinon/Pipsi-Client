@@ -14,6 +14,7 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import net.fabricmc.loader.api.metadata.ModOrigin
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -31,7 +32,7 @@ object UpdateCheck {
     }
 
     private const val REPO = "https://github.com/SoftwareEngineerAndrew/engineerClient"
-    private val devgineer by lazy { runCatching { Class.forName("com.devgineerclient.DevgineerClient", false, UpdateCheck::class.java.classLoader) }.isSuccess }
+    private val devgineer get() = EngineerClient.devgineer
     private val mc by lazy { FabricLoader.getInstance().getModContainer("minecraft").map { it.metadata.version.friendlyString }.orElse("") }
     private val mine by lazy { FabricLoader.getInstance().getModContainer("engineerclient").map { it.metadata.version.friendlyString }.orElse("") }
     private val jarUrl get() = "$REPO/releases/download/release-$mc/EngineerClient-$mc${if (devgineer) "-Devgineer" else ""}.jar"
@@ -183,7 +184,13 @@ object UpdateCheck {
                 val dir = FabricLoader.getInstance().configDir.resolve("engineerclient")
                 Files.createDirectories(dir)
                 val file = dir.resolve("update.jar")
-                Files.write(file, bytes)
+                val tmp = dir.resolve("update.jar.tmp")
+                Files.write(tmp, bytes)
+                try {
+                    Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                } catch (_: AtomicMoveNotSupportedException) {
+                    Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING)
+                }
                 file
             }
             EngineerClient.mc.execute {

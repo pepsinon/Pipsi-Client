@@ -33,9 +33,10 @@ object ClearCapture {
     private var pending: Clear? = null
     // an ADR recording will ask verdict(): snapshot only kept for it (begin() .. take())
     private var wanted = false
+    private var heat = HeatRecorder()
 
     fun install() {
-        on<TickEvent.End> {
+        on<TickEvent.End>(gate = com.adm.events.core.GateState.DUNGEON) { // gate: returns at once unless inDungeons
             if (!DungeonUtils.inDungeons) return@on
             if (DungeonUtils.inBoss) reachedBoss = true
             val mates = DungeonUtils.dungeonTeammates
@@ -47,8 +48,12 @@ object ClearCapture {
                 mc.level?.let { ClearStore.takeBack(id, it.gameTime, System.currentTimeMillis()) }
             }
             if (++ticks % 20 == 0 || marked) { if (wanted) refresh() }
+            if (wanted && wholeRun && !reachedBoss) mc.player?.let { p ->
+                val room = DungeonUtils.currentRoom
+                heat.tick(room?.name, room?.foundSecrets, p.x, p.z)
+            }
         }
-        on<MessageEvent.Chat> {
+        on<MessageEvent.Chat>(gate = com.adm.events.core.GateState.DUNGEON, chat = com.adm.events.core.ChatKeys.prefix(MORT, "[BOSS] ")) {
             if (!DungeonUtils.inDungeons) return@on
             if (message.startsWith(MORT)) { wholeRun = true; startMs = System.currentTimeMillis() }
             else if (message.startsWith("[BOSS] ") && !message.startsWith("[BOSS] The Watcher")) reachedBoss = true
@@ -64,7 +69,7 @@ object ClearCapture {
     fun begin() {
         players = LinkedHashSet(); startMs = 0L; wholeRun = false; reachedBoss = false; lastMark = 0L; marked = true
         facts = null; floor = ""; rooms = emptyList(); doors = emptyList(); lobby = null; gameTime = 0L
-        checkedRejoin = false; ticks = 0; pending = null
+        checkedRejoin = false; ticks = 0; pending = null; heat = HeatRecorder()
         wanted = true
     }
 
@@ -104,6 +109,7 @@ object ClearCapture {
             recording = "", floor = floor, startMs = startMs, timeMs = (lastMark - startMs).coerceAtLeast(0), paul = f.paul,
             players = players.toList(), skipped = ClearRules.skipped(f), rooms = rooms, doors = doors,
             lobby = lobby, gameTime = gameTime, viewer = null,
+            heat = if (players.size == 1) heat.result() else emptyList(),
         )
         return clear to players.size
     }

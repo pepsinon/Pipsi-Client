@@ -1,7 +1,7 @@
 package com.engineerclient.culling
 
 import com.adm.features.impl.boss.LividSolver
-import com.adm.features.impl.boss.M4
+import com.adm.features.impl.m4.M4
 import com.adm.features.impl.dungeon.Highlight
 import com.adm.features.impl.dungeon.puzzlesolvers.PuzzleSolvers
 import com.adm.utils.skyblock.dungeon.DungeonUtils
@@ -11,7 +11,9 @@ import com.engineerclient.mixin.ArrowInGroundInvoker
 import com.engineerclient.render.ScoreboardNametags
 import com.engineerclient.render.Visibility
 import com.engineerclient.skyblock.Arrows
+import io.github.aeterna.CacheHolder
 import io.github.aeterna.culling.NameTagVisibility
+import io.github.aeterna.culling.SpatialVisibilityCache
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.world.entity.Entity
 import net.minecraft.world.entity.LivingEntity
@@ -20,6 +22,7 @@ import net.minecraft.world.entity.decoration.ArmorStand
 import net.minecraft.world.entity.item.ItemEntity
 import net.minecraft.world.entity.player.Player
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow
+import kotlin.math.abs
 
 // Zero-alloc bridge: our visibility rules -> Aeterna hologram/entity fast paths (hidden damage nums, 0HP tags, dying stands, mob dialogue never leak; starred mobs/teammates kept)
 object EntityVisibilityBridge {
@@ -99,38 +102,26 @@ object EntityVisibilityBridge {
         vh = 31 * vh + ScoreboardNametags.fakeName.hashCode()
         if (vh == 0) vh = 1
         visualHashCached = vh
-        frameSeq++
-        lastCheckedEntity = null
     }
-
-    private var frameSeq = 0
-    private var lastCheckedFrame = -1
-    private var lastCheckedEntity: Entity? = null
-    private var lastCheckedResult = false
 
     @JvmStatic fun isDisableGlowing(): Boolean = disableGlowingCached
     @JvmStatic fun isHideEntityFire(): Boolean = hideEntityFireCached
     @JvmStatic fun isHidePlayersActive(): Boolean = (activeHideMask and FLAG_HIDE_PLAYERS) != 0
     @JvmStatic fun visualConfigHash(): Int = visualHashCached
 
+    // vanilla's shouldRender for a prefilter survivor: the prefilter's answer for this epoch, not a second run of the rules
     @JvmStatic
     fun shouldHideForRenderer(entity: Entity): Boolean {
-        if (lastCheckedFrame == frameSeq && lastCheckedEntity === entity) {
-            return lastCheckedResult
-        }
+        if (SpatialVisibilityCache.ecHideDecidedThisFrame(entity)) return (entity as CacheHolder).`aeterna$ecHidden`()
         return shouldHideByEngineerClient(entity)
     }
 
+    // Every input is tick-, packet- or setting-driven except Hide Players' range and Early Pickup (SpatialVisibilityCache
+    // .bypassesHideCache): a rule reading the camera, partial tick or a clock must join that bypass (EntityVisibilityTest).
     @JvmStatic
     fun shouldHideByEngineerClient(entity: Entity): Boolean {
-        val result = computeShouldHideByEngineerClient(entity)
-        lastCheckedFrame = frameSeq
-        lastCheckedEntity = entity
-        lastCheckedResult = result
-        return result
-    }
-
-    private fun computeShouldHideByEngineerClient(entity: Entity): Boolean {
+        // Early Pickup: an item already taken client-side (was a cancellable shouldRender HEAD inject per entity per frame)
+        if (entity is ItemEntity && com.engineerclient.secretping.EarlyPickup.hides(entity)) return true
         val mask = activeHideMask
         if (mask == 0) return false
 
@@ -174,11 +165,25 @@ object EntityVisibilityBridge {
         return false
     }
 
+    // Hypixel draws a mob's name on its own armor stand: a starred mob is found through that tag.
     @JvmStatic
     fun isStarredOrHighlighted(entity: Entity): Boolean {
         if (!disableGlowingCached && entity.isCurrentlyGlowing) return true
-        if ((activeHideMask and FLAG_HIGHLIGHT_TAG) != 0 && HighlightLook.hidesTag(entity)) return false
-        return NameTagVisibility.isStarredEntity(entity, entity.customName)
+        if (entity is ArmorStand) {
+            if ((activeHideMask and FLAG_HIGHLIGHT_TAG) != 0 && HighlightLook.hidesTag(entity)) return false
+            return NameTagVisibility.isStarredEntity(entity, entity.customName)
+        }
+        if (NameTagVisibility.isStarredEntity(entity, entity.customName)) return true
+        return entity is LivingEntity && (starredTagOf(entity, 1) || starredTagOf(entity, 3))
+    }
+
+    // Tag entity id = mob id + 1 (+ 3 for Withermancers), standing over the mob (HighlightLook pairs them the same way).
+    private fun starredTagOf(mob: Entity, offset: Int): Boolean {
+        val tag = mob.level().getEntity(mob.id + offset) as? ArmorStand ?: return false
+        if (abs(tag.x - mob.x) >= 1.5 || abs(tag.z - mob.z) >= 1.5) return false
+        val dy = tag.y - mob.y
+        if (dy < -1.0 || dy > 4.5) return false
+        return NameTagVisibility.isStarredEntity(tag, tag.customName)
     }
 
     @JvmStatic
