@@ -458,7 +458,7 @@ object Zpew {
         on<InputEvent> {
             if (!enabled) return@on
             if (key.type != InputConstants.Type.MOUSE || key.value != InputConstants.MOUSE_BUTTON_LEFT) return@on
-            key.cancel()
+            cancel()
             val p = mc.player ?: return@on
             val stack = p.mainHandItem
             if (p.isShiftKeyDown && stack.isEtherwarpItem() != null && etherwarp) {
