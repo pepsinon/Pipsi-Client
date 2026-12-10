@@ -132,7 +132,7 @@ object CommandAliases : Module(
         return at
     }
 
-    private fun target(slot: Slot) = com.engineerclient.EngineerClient.pepsiCommand(slot.command.value.trim().removePrefix("/"))
+    private fun target(slot: Slot) = com.engineerclient.EngineerClient.voidCommand(slot.command.value.trim().removePrefix("/"))
 
     // complete target cmd with text after alias, then shift results back under alias
     private fun suggest(slot: Slot, builder: SuggestionsBuilder): CompletableFuture<Suggestions> {
