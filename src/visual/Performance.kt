@@ -386,26 +386,21 @@ object Performance : Module(
             val tRgba = if (showTPS && colorTps) tpsColor(sampledTpsTenths).rgba else vRgba
             val pRgba = if (showPing && colorPing) pingColor(sampledPing).rgba else vRgba
             val cfgSig = ((nRgba.toLong() * 31L + vRgba) * 31L + tRgba) * 31L + pRgba + (direction.ordinal.toLong() shl 48) + (mask.toLong() shl 52)
-            if (bucket == lastPerfFpBucket && cfgSig == lastPerfFpColors && cachedPerfFp != 0L) {
-                cachedPerfFp
-            } else {
-                lastPerfFpBucket = bucket
-                lastPerfFpColors = cfgSig
-                var h = 0x517CC1B727220A95L
-                h = mixFp(h, sampledTpsTenths)
-                h = mixFp(h, sampledFps)
-                h = mixFp(h, sampledLow1)
-                h = mixFp(h, sampledLow01)
-                h = mixFp(h, sampledPing)
-                h = mixFp(h, mask)
-                h = mixFp(h, nRgba)
-                h = mixFp(h, vRgba)
-                h = mixFp(h, tRgba)
-                h = mixFp(h, pRgba)
-                h = mixFp(h, direction.ordinal)
-                cachedPerfFp = if (h == 0L) 1L else h
-                cachedPerfFp
-            }
+            lastPerfFpColors = cfgSig
+            var h = 0x517CC1B727220A95L
+            h = mixFp(h, sampledTpsTenths)
+            h = mixFp(h, sampledFps)
+            h = mixFp(h, sampledLow1)
+            h = mixFp(h, sampledLow01)
+            h = mixFp(h, sampledPing)
+            h = mixFp(h, mask)
+            h = mixFp(h, nRgba)
+            h = mixFp(h, vRgba)
+            h = mixFp(h, tRgba)
+            h = mixFp(h, pRgba)
+            h = mixFp(h, direction.ordinal)
+            cachedPerfFp = if (h == 0L) 1L else h
+            cachedPerfFp
         }
         "Clock HUD" -> {
             val bucket = Math.floorDiv(System.currentTimeMillis(), if (seconds) 1000L else 60_000L)
