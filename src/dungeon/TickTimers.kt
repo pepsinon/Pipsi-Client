@@ -367,7 +367,6 @@ object TickTimers : Module(
     private fun crushed(check: Int) {
         crushAt = check
         breakAt = check + PILLAR_BREAK
-        alertCrush()
     }
 
     private fun alertCrush() {

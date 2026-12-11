@@ -87,7 +87,6 @@ object F7Boss {
             in NECRON_START -> phase = M7Phases.P4
             SplitTracker.RELICS_PLACED -> phase = M7Phases.P5
             in STORM_CRUSHED -> {
-                EngineerClient.msg("§9Storm crushed!")
             }
             else -> if (s.endsWith(RUN_END)) ended = true
         }
