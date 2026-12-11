@@ -39,7 +39,7 @@ jobs:
           rm -rf .gradle
       - name: Version
         run: |
-          echo "EC_VERSION=$(date -u +%Y.%-m.%-d)+${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+          echo "VC_VERSION=$(date -u +%Y.%-m.%-d)+${GITHUB_SHA::7}" >> "$GITHUB_ENV"
           MC=$(grep -oP 'com\.mojang:minecraft:\K[^"]+' build.gradle.kts)
           echo "MC=$MC" >> "$GITHUB_ENV"
       - run: gradle build -x test --console=plain -Dorg.gradle.jvmargs=-Xmx6G -Pkotlin.daemon.jvmargs=-Xmx6G
@@ -49,7 +49,7 @@ jobs:
           name="VoidClient-$MC.jar"
           cp "$jar" "$name"
           # The in-game update checker reads this instead of guessing from the tag.
-          printf '{"version":"%s","minecraft":"%s","jar":"%s"}\n' "$EC_VERSION" "$MC" "$name" > version.json
+          printf '{"version":"%s","minecraft":"%s","jar":"%s"}\n' "$VC_VERSION" "$MC" "$name" > version.json
       - name: Keep the build
         uses: actions/upload-artifact@v4
         with:
@@ -64,7 +64,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NOTES: ${{ inputs.notes }}
         run: |
-          tag="v$EC_VERSION"
+          tag="v$VC_VERSION"
           name="VoidClient-$MC.jar"
           url="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$name"
           if [ -n "$NOTES" ]; then subject="$NOTES"; else subject="$(git log -1 --pretty=%s)"; fi

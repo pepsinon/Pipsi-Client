@@ -1,13 +1,13 @@
 {
   "schemaVersion": 1,
-  "id": "engineerclient",
+  "id": "voidclient",
   "version": "${version}",
-  "name": "Engineer Client",
+  "name": "Void Client",
   "description": "A Hypixel SkyBlock dungeons mod: M7 phase-3 role rotation, leap-menu POV previews, ADS (Advanced Dungeon Simulator) and Party Finder stats.",
-  "authors": ["engineerandrew"],
+  "authors": ["void"],
   "license": "All-Rights-Reserved",
   "environment": "client",
-  "breaks": { "devgineerclient": "*", "aeterna": "*" },
+  "breaks": { "devvoidclient": "*", "aeterna": "*" },
   "accessWidener": "adm.accesswidener",
   "mixins": ["adm.mixins.json", "engineerclient.mixins.json", "engineerclient.core.mixins.json", "engineerclient.sodium.mixins.json", "aeterna.mixins.json", "devgineerclient.mixins.json", "devgineerclient.core.mixins.json"],
   "entrypoints": {

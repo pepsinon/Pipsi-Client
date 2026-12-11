@@ -48,16 +48,16 @@ object IceFillSolver {
         }
     }
 
-    fun onRoomEnter(event: RoomEnterEvent, optimizePatterns: Boolean) = with (event.room) {
-        if (this?.data?.name != "Ice Fill" || currentPatterns.isNotEmpty()) return@with
+    fun onRoomEnter(event: RoomEnterEvent, optimizePatterns: Boolean) {
+        val room = event.room ?: return
+        if (room.data?.name != "Ice Fill" || currentPatterns.isNotEmpty()) return
         val patterns = if (optimizePatterns) iceFillFloors.hard else iceFillFloors.easy
 
         repeat(3) { index ->
             val floorIdentifiers = iceFillFloors.identifier[index]
-
             for (patternIndex in floorIdentifiers.indices) {
                 if (isRealAir(floorIdentifiers[patternIndex][0]) && !isRealAir(floorIdentifiers[patternIndex][1])) {
-                    currentPatterns.addAll(patterns[index][patternIndex].map { Vec3(getRealCoords(it)).add(0.5, 0.1, 0.5) })
+                    currentPatterns.addAll(patterns[index][patternIndex].map { Vec3(room.getRealCoords(it)).add(0.5, 0.1, 0.5) })
                     patternsVer++
                     return@repeat
                 }
