@@ -19,11 +19,11 @@ import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents
 object Refill : Module(
     name = "Refill",
     category = Category.DUNGEON,
-    description = "/adm refill tops up the items picked here from your sacks; /adm ep, sl, sb, ij, dd, tap, twap one at a time.",
+    description = "/void refill tops up the items picked here from your sacks; /void ep, sl, sb, ij, dd, tap, twap one at a time.",
     key = null,
 ) {
     private class Item(val command: String, val name: String, val id: String, val sack: String, val max: Int, on: Boolean) {
-        val enabled = BooleanSetting("Refill $name", on, desc = "/adm refill tops up your $name.")
+        val enabled = BooleanSetting("Refill $name", on, desc = "/void refill tops up your $name.")
         val amount = NumberSetting("$name Amount", max, 1..max, 1, desc = "How many $name to have.").withDependency { enabled.value }
     }
 
@@ -76,7 +76,7 @@ object Refill : Module(
                 dispatcher.register(root)
             }
         }
-        EngineerClient.HELP += "§f /adm refill§7 — top up your Refill items; §f/adm ep§7, §fsl§7, §fsb§7, §fij§7, §fdd§7, §ftap§7, §ftwap§7 [amount]"
+        EngineerClient.HELP += "§f /void refill§7 — top up your Refill items; §f/void ep§7, §fsl§7, §fsb§7, §fij§7, §fdd§7, §ftap§7, §ftwap§7 [amount]"
     }
 
     override fun onDisable() {

@@ -47,7 +47,7 @@ object ChatHider {
         try {
             val root = if (Files.exists(userFile)) JsonParser.parseString(Files.readString(userFile)).asJsonObject else JsonObject()
             val own = ownEntries(root)
-            val (array, entry) = own.getOrNull(index - 1) ?: return EngineerClient.msg("§cNo rule #$index; /adm chathide list shows them.")
+            val (array, entry) = own.getOrNull(index - 1) ?: return EngineerClient.msg("§cNo rule #$index; /void chathide list shows them.")
             array.remove(entry)
             write(root)
             EngineerClient.msg("§7clean chat: removed §f${entry.get("regex")?.asString}")

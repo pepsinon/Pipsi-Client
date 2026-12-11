@@ -134,7 +134,7 @@ object BossWaypoints {
                 .then(literal("edit").executes { toggleEdit(); 1 })
                 .then(literal("clear").executes { waypoints.clear(); version.bump(); save(); EngineerClient.msg("§7Boss waypoints cleared."); 1 })))
         }
-        EngineerClient.HELP += "§f /adm waypoint§7 [gui], list, toggle <n>, add|remove <x y z> [dx dy dz | radius], label <x y z> [text], edit, export, import, clear — boss waypoints (Waypoints)"
+        EngineerClient.HELP += "§f /void waypoint§7 [gui], list, toggle <n>, add|remove <x y z> [dx dy dz | radius], label <x y z> [text], edit, export, import, clear — boss waypoints (Waypoints)"
     }
 
     private fun d(ctx: CommandContext<FabricClientCommandSource>, name: String) = DoubleArgumentType.getDouble(ctx, name)

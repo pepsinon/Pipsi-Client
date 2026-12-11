@@ -91,7 +91,7 @@ class BossWaypointScreen(private val previous: Screen?) : Screen(Component.liter
 
         button(graphics, "Export", exportX, bottomY, IO_W, mouseX, mouseY)
         button(graphics, "Import", importX, bottomY, IO_W, mouseX, mouseY)
-        graphics.text(font, "§8Clipboard · /adm waypoint list, toggle, add, edit", listX, bottomY + 4, -1)
+        graphics.text(font, "§8Clipboard · /void waypoint list, toggle, add, edit", listX, bottomY + 4, -1)
 
         super.extractRenderState(graphics, mouseX, mouseY, a)
     }

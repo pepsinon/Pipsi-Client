@@ -42,7 +42,7 @@ import net.minecraft.commands.SharedSuggestionProvider
 import net.minecraft.util.Util
 import net.minecraft.world.entity.player.PlayerSkin
 
-// ADM custom leap order (`/adm leaporder a b c d`, sorting Custom) is memory-only -> saved to leaporder.txt on any change, restored
+// Void custom leap order (`/void leaporder a b c d`, sorting Custom) is memory-only -> saved to leaporder.txt on any change, restored
 // at startup. No names (or /lo) opens LeapOrderScreen. Any change sets sorting Custom; reverts (to prior, or ADM Sorting if
 // already Custom) only when party clearly different (dropReason), per ADR's tracker with no doubt. leaporder-sorting.txt:
 // sorting to restore, party it was set for, out-of-party-since ("-" in one).
@@ -92,14 +92,14 @@ object LeapOrder {
         on<ScreenEvent.MouseClick>(EventPriority.HIGHEST + 50) { EngineerClient.safely("leap order spots") { keepSpots() } }
         on<ScreenEvent.KeyPress>(EventPriority.HIGHEST + 50) { EngineerClient.safely("leap order spots") { keepSpots() } }
 
-        // /adm leaporder w/o names opens screen; all /adm aliases share one node.
+        // /void leaporder w/o names opens screen; all /void aliases share one node.
         val afterCore = Identifier.fromNamespaceAndPath("engineerclient", "after_odin")
         ClientCommandRegistrationCallback.EVENT.addPhaseOrdering(Event.DEFAULT_PHASE, afterCore)
         ClientCommandRegistrationCallback.EVENT.register(afterCore) { dispatcher, _ ->
-            EngineerClient.safely("leap order /adm") {
-                val nodes = listOfNotNull(dispatcher.root.getChild("adm")?.getChild("leaporder"))
+            EngineerClient.safely("leap order /void") {
+                val nodes = listOfNotNull(dispatcher.root.getChild("void")?.getChild("leaporder"))
                 for (node in nodes) COMMAND.set(node, com.mojang.brigadier.Command<FabricClientCommandSource> { open(); 1 })
-                if (nodes.isEmpty()) EngineerClient.logger.info("[ec] leap order: no /adm leaporder here, /lo only")
+                if (nodes.isEmpty()) EngineerClient.logger.info("[ec] leap order: no /void leaporder here, /lo only")
             }
             fun member(i: Int) = argument("member$i", StringArgumentType.word()).suggests { ctx, b ->
                 val used = (1 until i).map { StringArgumentType.getString(ctx, "member$it") }

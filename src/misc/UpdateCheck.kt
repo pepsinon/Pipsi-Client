@@ -23,7 +23,7 @@ import java.time.Duration
 
 // Release publishes update.json beside jar (releases/download/release-<mc>/update.json): {version, note, hard, now, sha256, sha256Dev}. Read at launch + every 15 min; failed read silent.
 // soft (< version): one chat line on server join, once per version. hard (< hard, or any other release commit): red block every launch until updated. now (< now): immediately mid-game (red line, title, ping) + every join.
-// Off in dev builds (version = date+commit, self-updating). /adm update: jar link; /adm update install: download, verify sha256, swap on exit.
+// Off in dev builds (version = date+commit, self-updating). /void update: jar link; /void update install: download, verify sha256, swap on exit.
 object UpdateCheck {
     enum class Level { NONE, SOFT, HARD, NOW }
 

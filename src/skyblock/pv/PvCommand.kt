@@ -7,7 +7,7 @@ import net.fabricmc.loader.api.FabricLoader
 
 object PvCommand {
     val commands: List<Commodore> = buildList {
-        add(Commodore("admpv") { runs { name: GreedyString? -> open(name) } })
+        add(Commodore("voidpv") { runs { name: GreedyString? -> open(name) } })
         if (!FabricLoader.getInstance().isModLoaded("skyblockpv")) add(Commodore("pv") { runs { name: GreedyString? -> open(name) } })
     }
 
