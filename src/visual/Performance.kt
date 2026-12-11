@@ -120,8 +120,6 @@ object Performance : Module(
             rightClicks.clear()
             FrameStats.clear()
             sampledTpsTenths = 200
-            sampledBucket = Long.MIN_VALUE
-            perfRenderedBucket = Long.MIN_VALUE
             lastPerfFpBucket = Long.MIN_VALUE
             PerfMonitor.mark("world load")
         }
@@ -150,18 +148,14 @@ object Performance : Module(
     private var perfPingRgba = 0
     private var perfVertical = false
     private var perfFont: Font? = null
-    private var sampledBucket = Long.MIN_VALUE
     private var sampledTpsTenths = 200
     private var sampledFps = -1
     private var sampledLow1 = -1
     private var sampledLow01 = -1
     private var sampledPing = -1
-    private var perfRenderedBucket = Long.MIN_VALUE
 
-    // Strict 2 Hz aligned snapshot (every 10 ticks) so neighbor HUD redraws never leak live FPS/ping into the draw pass.
-    private fun ensurePerfSampled(bucket: Long) {
-        if (bucket == sampledBucket) return
-        sampledBucket = bucket
+    // Sample every frame so FPS/TPS/ping stay live; HUD redraw guard below prevents needless rebuilds.
+    private fun ensurePerfSampled() {
         if (show1Low || show01Low) {
             FrameStats.trackingActive = true
             FrameStats.updateIfDue()
@@ -186,10 +180,7 @@ object Performance : Module(
     }
 
     private fun refreshPerfHud(example: Boolean = false) {
-        val bucket = EngineerHudCache.tickToken() / 10L
-        if (!example || perfRenderedBucket == Long.MIN_VALUE) {
-            ensurePerfSampled(bucket)
-        }
+        ensurePerfSampled()
         val tpsTenths = sampledTpsTenths
         val fps = sampledFps
         val low1 = sampledLow1
@@ -206,12 +197,11 @@ object Performance : Module(
         val pRgba = if (showPing && colorPing) pingColor(ping).rgba else vRgba
         val vertical = direction == Direction.VERTICAL
         val font = mc.font
-        if (bucket == perfRenderedBucket && tpsTenths == perfTpsTenths && fps == perfFps && low1 == perfLow1 && low01 == perfLow01 && ping == perfPing
+        if (tpsTenths == perfTpsTenths && fps == perfFps && low1 == perfLow1 && low01 == perfLow01 && ping == perfPing
             && mask == perfMask && nRgba == perfNameRgba && vRgba == perfValueRgba && tRgba == perfTpsRgba && pRgba == perfPingRgba
             && vertical == perfVertical && font === perfFont) {
             return
         }
-        perfRenderedBucket = bucket
         perfTpsTenths = tpsTenths
         perfFps = fps
         perfLow1 = low1
