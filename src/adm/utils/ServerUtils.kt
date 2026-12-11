@@ -32,6 +32,11 @@ object ServerUtils {
     private var worldStartCount = 0
     @Volatile
     private var worldStart = 0L
+    // cached averageTps, invalidated on each serverTick so per-frame callers don't re-scan tickTimes
+    @Volatile
+    private var cachedTps = 0f
+    @Volatile
+    private var cachedTpsTick = Int.MIN_VALUE
 
     val serverTicks: Int
         get() = tickCount
@@ -43,8 +48,9 @@ object ServerUtils {
 
     val averageTps: Float
         get() {
-            val now = System.nanoTime()
             val count = tickCount
+            if (count == cachedTpsTick) return cachedTps
+            val now = System.nanoTime()
             val available = (count - worldStartCount).coerceIn(0, tickTimes.size)
             var ticks = 0
             for (i in 1..available) {
@@ -52,8 +58,10 @@ object ServerUtils {
                 ticks++
             }
             val span = (now - worldStart).coerceAtMost(TPS_WINDOW_NANOS)
-            if (span < SECOND_NANOS / 2) return 20f
-            return ((ticks.toDouble() * SECOND_NANOS) / span.toDouble()).toFloat().coerceIn(0f, 20f)
+            val result = if (span < SECOND_NANOS / 2) 20f else ((ticks.toDouble() * SECOND_NANOS) / span.toDouble()).toFloat().coerceIn(0f, 20f)
+            cachedTps = result
+            cachedTpsTick = count
+            return result
         }
 
     // Hypixel sends ping packet every tick; other servers only flush a packet burst per tick + time update per second.
@@ -95,6 +103,7 @@ object ServerUtils {
         val count = tickCount
         tickTimes[count and TICK_MASK] = now
         tickCount = count + 1
+        cachedTpsTick = count // invalidate: next read sees new tickCount and recomputes
         TickEvent.Server.postAndCatch()
         if (EventBus.hasListeners(TickEvent.ServerClient::class.java)) queueClientTick(count + 1)
     }
