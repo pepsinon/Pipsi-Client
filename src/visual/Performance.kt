@@ -380,8 +380,7 @@ object Performance : Module(
                 (if (showPing) 16 else 0)
             // nothing shown: idle, no sampling
             if (mask == 0) return 0L
-            val bucket = EngineerHudCache.tickToken() / 10L
-            ensurePerfSampled(bucket)
+            ensurePerfSampled()
             val nRgba = nameColor.rgba
             val vRgba = valueColor.rgba
             val tRgba = if (showTPS && colorTps) tpsColor(sampledTpsTenths).rgba else vRgba
