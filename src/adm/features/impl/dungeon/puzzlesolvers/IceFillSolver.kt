@@ -56,7 +56,7 @@ object IceFillSolver {
         repeat(3) { index ->
             val floorIdentifiers = iceFillFloors.identifier[index]
             for (patternIndex in floorIdentifiers.indices) {
-                if (isRealAir(floorIdentifiers[patternIndex][0]) && !isRealAir(floorIdentifiers[patternIndex][1])) {
+                if (room.isRealAir(floorIdentifiers[patternIndex][0]) && !room.isRealAir(floorIdentifiers[patternIndex][1])) {
                     currentPatterns.addAll(patterns[index][patternIndex].map { Vec3(room.getRealCoords(it)).add(0.5, 0.1, 0.5) })
                     patternsVer++
                     return@repeat
